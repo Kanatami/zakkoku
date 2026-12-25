@@ -210,7 +210,8 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   flushes the queue. In-process clients use `hook.sendKey(_:via:)`.
 - **Background conversion (`GenmaiAugmenter`)**, after every composition change: (1) exact conversion of the
   finished chunks, (2) speculative conversion with draft-and-verify (last chunk: `draft_beams`, 1–5, default 2), latest wins (at most
-  one running and one waiting), (3) after a 400 ms pause an exact conversion that restores the full n-best list.
+  one running and one waiting), (3) after a pause of `refine_delay_ms` (default 50) an exact conversion that
+  restores the full n-best list.
   Results are cached (8). The reading is the preedit without pending romaji letters (full-width in the default
   preedit form: かいｓ → かい); a pending ｎ counts as ん, like the engine's conversion query.
 - **Decoding speed-ups (`GenmaiCoreMLModel`):** *prompt KV reuse* — the KV of the last prompt stays in the prompt
@@ -252,13 +253,98 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   kana / symbols as themselves, wildcards for digit / Latin runs (+ one counter kanji) and kanji without entries, and
   one か / の / つ between two kanji. ~0.2 ms per candidate (release), results cached. Setting `reading_check`
   (default on, no UI); `session-eval --no-reading-check` compares; the debug log notes `unreadable=[...]`.
+- **Live conversion (setting `live_conversion`, default off; not in Mozc):** while typing, the composition shows
+  what the conversion key would give now instead of the kana. `AIConversionHook.liveConversionText(for:)` returns
+  the text (the AI result merged into Mozc's conversion, as in the suggestion window; until the result of the last
+  keystrokes arrives, the last result followed by the kana typed since) and `GenmaiInputController` sets it as the
+  marked text; a result that arrives later updates it like the suggestion refresh. Enter commits the text shown:
+  SUBMIT_CANDIDATE when it is a suggestion candidate (Mozc learns it and the commit can be undone), otherwise the
+  text is inserted and the composition reverted (`noteLiveCommit` keeps it as left context). Before Enter is
+  evaluated the result in flight is awaited (`liveCommitWait`, `live_commit_wait_ms`, default 600: AJIMEE's 200
+  sentences typed at 120 ms per kana on an M2 Pro, Enter right after the last kana, had the conversion of the whole
+  sentence within 100 ms for 129, 200 ms for 164, 400 ms for 191 and 600 ms for 198). The result awaited is the
+  exact conversion, not only the fast one that precedes it by `refine_delay_ms`: Enter right after the last kana
+  then commits the right text for 305 instead of 198 of HardBench's 400 readings (wait: median 109, p90 139,
+  max 264 ms) and for 57 instead of 54 of AJIMEE's first 60 sentences (median 159, p90 304, max 634 ms); Enter
+  0.3 s after the last kana waits for nothing. With the defaults, all 200 AJIMEE sentences, Enter 0.3 s / 0.7 s
+  after the last kana: 191 / 192 right. `live_commit_wait_ms` 0 switches the wait off. ESC shows the
+  kana again (a second ESC cancels), SPACE converts as usual, `commitComposition` (input source switched, focus
+  lost) commits the text shown. Nothing changes in a password field (the session commits without converting).
+  Evaluation: `genmai-cli live-eval [--typing-ms N[,N]] [--enter-delay-ms N[,N]] [--commit-wait-ms N]
+  [--refine-delay-ms N] [--draft-beams N] [--limit N] [--errors] [--out-dir D] <set.json>...` types in real time and
+  reports how often the conversion of the whole reading was shown before the next key, how often text shown before
+  was rewritten, and what Enter commits right after the last kana and later.
+- **Romaji typed with another input source (not in Mozc):** the reconversion command (Ctrl+Shift+R in the
+  default key map, the kana key twice, the menu) with nothing selected takes the romaji that ends at the cursor
+  (letters, digits and - , . ! ? back to the last other character; kyouhaiitenki typed with the ABC layout) and
+  sends it to the converter as keys in the hiragana mode (`GenmaiInputController.retypeRomaji`): the composition
+  replaces it (`replacementRange`), the text before it is the left context, live conversion shows it converted.
+  Selected text that is only romaji and spaces is typed again the same way, without the spaces (Mozc converts a
+  selection back to its reading, which for romaji is itself). ESC on such a composition puts the text back as it
+  was. Without romaji before the cursor the command is Mozc's (undo of the last commit; a selection with other
+  text is converted back). It needs an application that tells the text before the cursor
+  (`attributedSubstring(from:)`); elsewhere select the romaji first.
+- **Taking over what another input method learned (`UserHistoryImport`, not in Mozc):** `genmai-cli
+  import-history [--mozc-profile DIR]... [--tsv FILE]... [--profile DIR] [--dry-run]` adds entries to the user
+  history (`.history.db`, the prediction shown while typing) that it does not have; its own entries stay as they
+  are, running it again adds nothing. `--mozc-profile` reads the `.history.db` of a Mozc-based input method of the
+  same user on the same Mac (Google Japanese Input, `~/Library/Application Support/Google/JapaneseInput`: its key
+  file is protected with the Mac's serial number and the uid, like Genmai's). `--tsv` reads reading/text pairs,
+  optionally with the text typed before the word; `Tools/export_apple_ime_learning.py` writes them from what
+  macOS's Japanese input method learned (`~/Library/Dictionaries/JapaneseInputMethod`, SQLite with UTF-16LE
+  blobs). A word typed after a text becomes a connection (`next_entry_fps`) of every entry with that text (Apple
+  stores no reading of the first word: without an entry with its text there is no connection), added as the
+  oldest one and only while the entry has fewer than 6. GenmaiIME must not be running (it writes the history it
+  has in memory; macOS starts it again with the next key). Not taken over: Mozc's `segment.db` / `boundary.db`,
+  and nothing goes to `AIChoiceMemory`.
+- **Learning from corrections (`AIChoiceMemory`, setting `learn_choices`, default on; not in Mozc):** Mozc learns
+  the candidate the user chose, but the AI text goes above Mozc's learned top, and a corrected word came back in
+  the next sentence. A commit is compared with the conversion the composition showed (after the conversion key or
+  as live conversion; not a text that was only the first row of the suggestion window): every segment that differs
+  is a correction, remembered as a word without the kana both texts share (きかんの: 期間の → 機関の is きかん:
+  期間 → 機関). The memory holds one bias per (reading, surface) in the unit of the model's scores; a correction
+  moves the two biases apart by what the chosen text lacked in the model's scores plus `Tuning.slack`. For every
+  AI result the top text with a remembered surface put in is scored by the model as well and the best of score +
+  bias wins (`AIChoiceAdvice.apply`, `GenmaiAugmenter.scores`): the user's word is used where the model is not
+  surer of its own than it was when the user corrected it, and the model's word stays where the context is clear.
+  The weights of the model are not changed. Stored in `<profile>/ai_choices.json` (words only; at most 4,000
+  entries, biases halve every 180 days without use), nothing is learned in incognito mode or with history learning
+  off, the conversion history's "clear" empties it, undoing a commit (Ctrl+Backspace) takes its corrections back
+  and deleting a candidate from the history (Ctrl+Delete) forgets its words. Several words committed as kana at
+  once (ESC and Enter in live conversion) are not learned. Evaluation: `genmai-cli learn-eval [--mode
+  none|score|hints|both|rule] [--passes N] [--teach all|even] [--noise PERCENT] [--carry] [--measure-only SET]...
+  [--slack X] [--max-bias X] [--max-step X] <set.json>...` simulates a user who corrects every wrong conversion and
+  measures the following passes. Results (genmai-90M 1.2.0, M2 Pro, extended data):
+
+  | correct items | before | after one pass of corrections | after two |
+  |---|---|---|---|
+  | HardBench (400), all corrected: score, slack 1 | 305 | 358 | 370 |
+  | … replacing the word wherever it occurs (`rule`) | 305 | 262 | |
+  | … hints in the prompt only (`hints`) / hints and scores, slack 2 (`both`) | 305 | 302 / 308 | |
+  | … 10 % mistaken corrections in the first pass: score, slack 1 / rule | 305 | 333 / 226 | 368 / 240 |
+  | HardBench, even items corrected: score, slack 1, max bias 8: even / odd (200 each) | 157 / 148 | 182 / 145 | |
+  | … rule: even / odd | 157 / 148 | 156 / 132 | |
+  | AJIMEE (200) after correcting HardBench: score, slack 1 / rule | 192 | 192 / 183 | |
+
+  Corrections do not help words that were not corrected (odd items); the scores keep the damage there small.
+  HardBench is mostly homophones whose answer depends on the context, the hardest case for such a memory.
+  Running text (phrases of KWDLC / Wikipedia documents in order, the text before as left context): 500 phrases of
+  87 documents corrected, 432 → 477 right afterwards (`rule` 459); 400 phrases of 73 other documents 351 → 343
+  (`rule` 333). All 8 phrases lost there are the spelling of the same word the other author corrected to (一つ →
+  ひとつ, 全て → すべて, 行って → 行なって), no other word.
+
+  The prompt's hint slot (`choice_hints`, default off) fixes nothing by itself (the 90M model does not follow it)
+  and lowers the result when combined; replacing the word wherever it occurs (`rule`) breaks sentences the
+  correction was not made in.
 - **Left context:** IMK surrounding text up to 500 characters plus text committed in the session; reset on
   activation, RESET_CONTEXT or an empty preceding text. The model tends to copy the context: a wrong conversion
   committed earlier in the same field can be repeated.
 - **Settings:** `<profile>/ai_conversion.json` (`AIConversionSettings`: `enabled`, `timeout_ms`, `candidates`,
-  `model_directory`, `reading_check`, `dictionary_weight`, `dictionary_proposal_weight`, `debug_log`),
+  `model_directory`, `reading_check`, `dictionary_weight`, `dictionary_proposal_weight`, `debug_log`,
+  `live_conversion`, `learn_choices`, `choice_hints`, `choice_scores`, `live_commit_wait_ms`, `refine_delay_ms`),
   edited in the settings tab "AI" and re-read on the reload notification. `model_directory`, `reading_check`, the
-  dictionary weights and `debug_log` have no UI (development / diagnosis);
+  dictionary weights, `debug_log`, `choice_hints`, `choice_scores`, `live_commit_wait_ms` and `refine_delay_ms` have
+  no UI (development / diagnosis);
   the model folder is managed by the installer, so the AI tab shows only which model and release is installed.
 - **Debug log (opt-in):** `"debug_log": true` appends one line per AI event to `<profile>/ai_debug.log` (rotated at
   8 MB): source (`ready` / `awaited` / `timeout` / `error` / `suggestion` / `refine`), reading, last 40 characters of
@@ -322,7 +408,15 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   repo.
 - **Known model weaknesses:** readings that repeat one sound (きしゃのきしゃがきしゃできしゃした,
   にわにはにわにわとりがいる) map every occurrence to the same word or drop part of the reading; fine homophone
-  distinctions and rare proper nouns.
+  distinctions and rare proper nouns. A homophone in the left context can pull the choice (昨日は公演を見ました。 +
+  こうえんであそぶ → 公演で遊ぶ). Taking the conversion without the context when it wins by more in the scores
+  without the context than it loses with it was tried and not adopted: 24 rules compared on one half of the data,
+  the best one on the other half fixed as many as it broke on 2,000 phrases of KWDLC / Wikipedia and lost 5 of 400
+  on HardBench. Such pairs are in 0.5 % of the phrases there.
+  A part of the reading without punctuation longer than about 100 kana gets no AI result (the output is cut at the
+  model's 64 output steps and dropped by the reading check); live conversion then shows the last result followed by
+  the kana typed since. With a composition of 41-160 kana a key keeps the main thread 25-35 ms and showing an AI
+  result 70-130 ms (Mozc's conversion of the whole composition for the merge; 4 / 10 ms up to 20 kana).
 - Tests: GenmaiClientTests (aligner, merger, settings, reading check, dictionary scorer, model installation, the hook in the real
   session layer with `FakeAugmenter`), GenmaiGUITests (AI tab, model installation with a fake installer),
   GenmaiMacTests (key queue, suggestion refresh), GenmaiRendererTests (`CandidatePlacement`), GenmaiAITests

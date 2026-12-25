@@ -30,6 +30,8 @@ public final class AIConversionDebugLog: Sendable {
     case suggestion
     /// Suggestion window while typing (exact result after a typing pause).
     case refine
+    /// A commit that differs from the conversion shown: the corrections remembered (`AIChoiceMemory`).
+    case learned
   }
 
   public struct Event: Sendable {

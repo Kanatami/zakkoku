@@ -336,7 +336,9 @@ private func comparePreedit(_ expected: NSAttributedString, _ actual: NSAttribut
     f.controller.mode = .hiragana
 
     // set attributedString for Reconvert
-    f.mockClient.attributedString = NSAttributedString(string: "abcde")
+    // (Not in Mozc: selected romaji is typed again instead, see RomajiRetypeTests; Mozc's test selects "bcd" of
+    // "abcde".)
+    f.mockClient.attributedString = NSAttributedString(string: "あいうえお")
     f.mockClient.expectedRange = NSRange(location: 1, length: 3)
 
     // Send Kana-key.
@@ -356,7 +358,7 @@ private func comparePreedit(_ expected: NSAttributedString, _ actual: NSAttribut
     #expect(f.mockGenmaiClient.sendCommandCalls.count == 1)
     let actualCommand = f.mockGenmaiClient.sendCommandCalls[0].command
     #expect(actualCommand.type == .convertReverse)
-    #expect(actualCommand.text == "bcd")
+    #expect(actualCommand.text == "いうえ")
   }
 
   @Test func doubleTapKanaUndo() {

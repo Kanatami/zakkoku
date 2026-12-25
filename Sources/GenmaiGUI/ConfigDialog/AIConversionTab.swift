@@ -15,7 +15,8 @@ public enum AIStrings {
       modelInstalledUnknown, modelNotInstalled,
       modelUpToDate, download, update, downloadNote, downloading, verifying, installing, cancel, installFailed,
       remove, removeConfirm, removeFailed, checkingLatest, latestFailed, retry,
-      checkAgain, saveFailed, milliseconds, preparing, rowInstalled, rowNotInstalled
+      checkAgain, saveFailed, milliseconds, preparing, rowInstalled, rowNotInstalled,
+      sectionTyping, liveConversion, liveConversionNote, learnChoices, learnChoicesNote
   }
 
   static let english: [Key: String] = [
@@ -56,6 +57,13 @@ public enum AIStrings {
     .checkAgain: "Check again",
     .saveFailed: "Failed to save the AI conversion settings.",
     .milliseconds: "%d ms",
+    .sectionTyping: "While typing",
+    .liveConversion: "Convert while typing (live conversion)",
+    .liveConversionNote:
+      "Shows the conversion in place of the kana as you type. Return commits it, Esc shows the kana again, and Space opens the candidates.",
+    .learnChoices: "Learn from my corrections",
+    .learnChoicesNote:
+      "Remembers the words you choose instead of the AI's and uses them where the model is not surer of its own. They are stored only on this device and are cleared with the conversion history.",
   ]
 
   static let japanese: [Key: String] = [
@@ -95,6 +103,12 @@ public enum AIStrings {
     .checkAgain: "再確認",
     .saveFailed: "AI 変換の設定を保存できませんでした。",
     .milliseconds: "%d ミリ秒",
+    .sectionTyping: "入力中の動作",
+    .liveConversion: "入力中に自動で変換する（ライブ変換）",
+    .liveConversionNote: "入力中のかなを変換結果に置き換えて表示します。Return で確定、Esc でかなに戻し、スペースで候補を表示します。",
+    .learnChoices: "選び直した変換を学習する",
+    .learnChoicesNote:
+      "AI の変換を選び直した語を記憶し、モデルの確信がそれを上回らない場面で優先します。記憶はこのデバイスの中だけに保存され、変換履歴の消去と一緒に消えます。",
   ]
 
   public static func text(_ key: Key, language: GUILanguage = .current) -> String {
@@ -195,6 +209,17 @@ extension ConfigDialogModel {
         } header: {
           Text(verbatim: AIStrings.text(.sectionAI))
         }
+        Section {
+          ConfigToggle(
+            label: AIStrings.text(.liveConversion), detail: AIStrings.text(.liveConversionNote),
+            isOn: $model.aiValues.liveConversion)
+          ConfigToggle(
+            label: AIStrings.text(.learnChoices), detail: AIStrings.text(.learnChoicesNote),
+            isOn: $model.aiValues.learnChoices)
+        } header: {
+          Text(verbatim: AIStrings.text(.sectionTyping))
+        }
+        .disabled(!model.aiConversionEnabled)
         Section {
           ConfigPicker(
             label: AIStrings.text(.timeout), selection: $model.aiValues.timeoutMilliseconds,

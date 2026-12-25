@@ -31,6 +31,21 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
   /// Appends one line per AI conversion event to `<profile>/ai_debug.log` (`AIConversionDebugLog`). Off by
   /// default: the log contains the typed text and its left context.
   public var debugLog: Bool
+  /// Live conversion (not in Mozc): while typing, the composition is shown converted (what the conversion key
+  /// would give now) instead of as kana, and Enter commits that text. Needs `enabled`. Off by default.
+  public var liveConversion: Bool
+  /// Live conversion: how long Enter waits for the AI result of the last keystrokes before it commits what is
+  /// shown (the last result followed by the kana typed since). No UI.
+  public var liveCommitWaitMilliseconds: Int
+  /// The typing pause after which the fast conversion of the composition is replaced by the exact one. No UI.
+  public var refineDelayMilliseconds: Int
+  /// Learning from corrections (not in Mozc; `AIChoiceMemory`): a conversion the user commits with another text
+  /// than the one shown is remembered and weighs on the AI conversion from then on. On by default.
+  public var learnChoices: Bool
+  /// The words learned from corrections are also given to the model as hints in its prompt (no UI).
+  public var choiceHints: Bool
+  /// The words learned from corrections are scored by the model against the AI's top (no UI; off: only the hints).
+  public var choiceScores: Bool
 
   public static let defaultTimeoutMilliseconds = 30
   public static let defaultDraftBeams = 2
@@ -41,6 +56,22 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
   public static let defaultDictionaryWeight = 0.2
   public static let dictionaryWeightRange = 0.0...2.0
   public static let defaultDictionaryProposalWeight = 1.0
+  /// AJIMEE (200 sentences) typed at 120 ms per kana, Enter right after the last kana (M2 Pro, other work running):
+  /// the conversion of the whole sentence was there within 100 ms for 129, 200 ms for 164, 400 ms for 191 and
+  /// 600 ms for 198; the last two took 0.8 and 0.9 s.
+  public static let defaultLiveCommitWaitMilliseconds = 600
+  public static let liveCommitWaitRange = 0...2000
+  /// (400 before live conversion.) What Enter commits some time after the last kana depends on whether the exact
+  /// conversion is there. Typed at 120 ms per kana on an M2 Pro, right texts:
+  /// - HardBench (400 short readings), Enter after 0.2 s / 0.3 s: 198 / 296 with 200, 305 / 305 with 50 (the fast
+  ///   conversion alone has 198, the exact one 305).
+  /// - AJIMEE (first 60 sentences), Enter after 0.3 s: 54 with 200, 55 with 100, 57 with 50; all 200 sentences,
+  ///   after 0.3 s / 0.7 s: 179 / 183 with 400, 181 / 192 with 200.
+  /// The conversion was shown before the next key as often with 50 as with 200 (87.6 % / 87.7 %); text shown
+  /// before was rewritten 1.7 instead of 1.4 times per sentence. With 50 an exact conversion starts after nearly
+  /// every key and is cancelled by the next one: more model work while typing (its energy was not measured).
+  public static let defaultRefineDelayMilliseconds = 50
+  public static let refineDelayRange = 50...5000
 
   public init(
     enabled: Bool = false, timeoutMilliseconds: Int = AIConversionSettings.defaultTimeoutMilliseconds,
@@ -48,7 +79,10 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     draftBeams: Int = AIConversionSettings.defaultDraftBeams,
     readingCheck: Bool = true,
     dictionaryWeight: Double = AIConversionSettings.defaultDictionaryWeight,
-    dictionaryProposalWeight: Double = AIConversionSettings.defaultDictionaryProposalWeight, debugLog: Bool = false
+    dictionaryProposalWeight: Double = AIConversionSettings.defaultDictionaryProposalWeight, debugLog: Bool = false,
+    liveConversion: Bool = false, learnChoices: Bool = true, choiceHints: Bool = false, choiceScores: Bool = true,
+    liveCommitWaitMilliseconds: Int = AIConversionSettings.defaultLiveCommitWaitMilliseconds,
+    refineDelayMilliseconds: Int = AIConversionSettings.defaultRefineDelayMilliseconds
   ) {
     self.enabled = enabled
     self.timeoutMilliseconds = timeoutMilliseconds
@@ -59,6 +93,12 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     self.dictionaryWeight = dictionaryWeight
     self.dictionaryProposalWeight = dictionaryProposalWeight
     self.debugLog = debugLog
+    self.liveConversion = liveConversion
+    self.learnChoices = learnChoices
+    self.choiceHints = choiceHints
+    self.choiceScores = choiceScores
+    self.liveCommitWaitMilliseconds = liveCommitWaitMilliseconds
+    self.refineDelayMilliseconds = refineDelayMilliseconds
   }
 
   enum CodingKeys: String, CodingKey {
@@ -71,6 +111,12 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     case dictionaryWeight = "dictionary_weight"
     case dictionaryProposalWeight = "dictionary_proposal_weight"
     case debugLog = "debug_log"
+    case liveConversion = "live_conversion"
+    case learnChoices = "learn_choices"
+    case choiceHints = "choice_hints"
+    case choiceScores = "choice_scores"
+    case liveCommitWaitMilliseconds = "live_commit_wait_ms"
+    case refineDelayMilliseconds = "refine_delay_ms"
   }
 
   public init(from decoder: any Decoder) throws {
@@ -94,6 +140,14 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     dictionaryProposalWeight =
       try c.decodeIfPresent(Double.self, forKey: .dictionaryProposalWeight) ?? dictionaryProposalWeight
     debugLog = try c.decodeIfPresent(Bool.self, forKey: .debugLog) ?? debugLog
+    liveConversion = try c.decodeIfPresent(Bool.self, forKey: .liveConversion) ?? liveConversion
+    learnChoices = try c.decodeIfPresent(Bool.self, forKey: .learnChoices) ?? learnChoices
+    choiceHints = try c.decodeIfPresent(Bool.self, forKey: .choiceHints) ?? choiceHints
+    choiceScores = try c.decodeIfPresent(Bool.self, forKey: .choiceScores) ?? choiceScores
+    liveCommitWaitMilliseconds =
+      try c.decodeIfPresent(Int.self, forKey: .liveCommitWaitMilliseconds) ?? liveCommitWaitMilliseconds
+    refineDelayMilliseconds =
+      try c.decodeIfPresent(Int.self, forKey: .refineDelayMilliseconds) ?? refineDelayMilliseconds
   }
 
   /// The values clamped to their valid ranges.
@@ -107,10 +161,16 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
       max(s.dictionaryWeight, Self.dictionaryWeightRange.lowerBound), Self.dictionaryWeightRange.upperBound)
     s.dictionaryProposalWeight = min(
       max(s.dictionaryProposalWeight, Self.dictionaryWeightRange.lowerBound), Self.dictionaryWeightRange.upperBound)
+    s.liveCommitWaitMilliseconds = min(
+      max(s.liveCommitWaitMilliseconds, Self.liveCommitWaitRange.lowerBound), Self.liveCommitWaitRange.upperBound)
+    s.refineDelayMilliseconds = min(
+      max(s.refineDelayMilliseconds, Self.refineDelayRange.lowerBound), Self.refineDelayRange.upperBound)
     return s
   }
 
   public var timeout: Duration { .milliseconds(sanitized.timeoutMilliseconds) }
+  public var liveCommitWait: Duration { .milliseconds(sanitized.liveCommitWaitMilliseconds) }
+  public var refineDelay: Duration { .milliseconds(sanitized.refineDelayMilliseconds) }
 
   // MARK: - Model location
 

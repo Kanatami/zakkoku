@@ -167,12 +167,16 @@ struct EvalResultFile: Decodable {
   var items: [Item]
 }
 
+/// 0 for no values.
 func percentile(_ xs: [Double], _ p: Double) -> Double {
+  guard !xs.isEmpty else { return 0 }
   let s = xs.sorted()
   return s[min(s.count - 1, Int(Double(s.count) * p))]
 }
 
+/// 0 for no values.
 func median(_ xs: [Double]) -> Double {
+  guard !xs.isEmpty else { return 0 }
   let s = xs.sorted()
   let n = s.count
   return n % 2 == 1 ? s[n / 2] : (s[n / 2 - 1] + s[n / 2]) / 2
@@ -472,6 +476,15 @@ case "propose":
 
 case "session-eval":
   await runSessionEval(args)
+
+case "learn-eval":
+  await runLearnEval(args)
+
+case "live-eval":
+  await runLiveEval(args)
+
+case "import-history":
+  await runImportHistory(args)
 
 default:
   fail("unknown command \(command)")

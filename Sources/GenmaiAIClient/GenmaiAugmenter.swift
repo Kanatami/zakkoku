@@ -23,6 +23,7 @@ public final class GenmaiAugmenter: ConversionAugmenter {
     var modelIdentity: String?
     var options = GenmaiOptions()
     var draftBeams = AIConversionSettings.defaultDraftBeams
+    var refineDelay = AIConversionSettings().refineDelay
     var dictionaryUpdate: Task<Void, Never>?
     var generation = 0
     var loadTask: Task<Void, Never>?
@@ -97,8 +98,8 @@ public final class GenmaiAugmenter: ConversionAugmenter {
 
   public var lastConvertSource: ConvertSource? { state.withLock { $0.lastSource } }
 
-  /// Typing pause after which the fast speculative result is replaced by an exact conversion.
-  static let refineDelay: Duration = .milliseconds(400)
+  /// Typing pause after which the fast speculative result is replaced by an exact conversion: `refine_delay_ms`
+  /// (`State.refineDelay`).
   /// Candidates kept by a speculative conversion.
   static let speculationResults = 10
 
@@ -119,8 +120,10 @@ public final class GenmaiAugmenter: ConversionAugmenter {
     // The model supplies the exact beam width. Candidate count limits display only.
     let options = GenmaiOptions()
     let draftBeams = settings.sanitized.draftBeams
+    let refineDelay = settings.refineDelay
     let core = self.core
     state.withLock { s in
+      s.refineDelay = refineDelay
       if !settings.enabled {
         guard s.status != .disabled else { return }
         s.generation += 1
@@ -236,6 +239,7 @@ public final class GenmaiAugmenter: ConversionAugmenter {
       return sp.task
     }
     let draftBeams = s.draftBeams
+    let refineDelay = s.refineDelay
     let previous = s.speculation
     previous?.cancel()
     let chunks = s.prepare?.task
@@ -268,7 +272,7 @@ public final class GenmaiAugmenter: ConversionAugmenter {
     let refine = Task.detached {
       guard await task.value != nil, !Task.isCancelled else { return }
       // only once typing pauses (a keystroke cancels this)
-      do { try await Task.sleep(for: GenmaiAugmenter.refineDelay) } catch { return }
+      do { try await Task.sleep(for: refineDelay) } catch { return }
       let start = ContinuousClock.now
       if let texts = try? await core.convert(
         reading: reading, context: context, maxResults: GenmaiAugmenter.speculationResults)
@@ -334,6 +338,15 @@ public final class GenmaiAugmenter: ConversionAugmenter {
 
   public func invalidateDictionaryResults() {
     updateDictionary { core in await core.invalidateDictionaryResults() }
+  }
+
+  public func setChoiceAdvice(_ advice: AIChoiceAdvice?) {
+    updateDictionary { core in await core.setChoiceAdvice(advice) }
+  }
+
+  public func scores(_ texts: [String], reading: String, context: String) async -> [Double?] {
+    await state.withLock { $0.dictionaryUpdate }?.value
+    return (try? await core.score(texts, reading: reading, context: context)) ?? texts.map { _ in nil }
   }
 
   private func updateDictionary(_ change: @escaping @Sendable (Core) async -> Void) {
@@ -460,7 +473,25 @@ public final class GenmaiAugmenter: ConversionAugmenter {
       } else if draftBeams == nil, let converter {
         texts = try await converter.rerank(unique, context: context).map(\.text)
       }
+      // The user's remembered choices: the top with a remembered word put in is scored against it.
+      if let choices, let converter {
+        texts = try await choices.apply(texts, reading: reading) { pool in
+          try await converter.score(pool, reading: reading, context: context)
+        }
+      }
       return Array(texts.prefix(maxResults))
+    }
+
+    func score(_ texts: [String], reading: String, context: String) async throws -> [Double?] {
+      guard let converter else { return texts.map { _ in nil } }
+      return try await converter.score(texts, reading: reading, context: context)
+    }
+
+    private var choices: AIChoiceAdvice?
+
+    func setChoiceAdvice(_ advice: AIChoiceAdvice?) {
+      choices = advice
+      incrementals = []
     }
 
     private var advice: AIDictionaryAdvice?

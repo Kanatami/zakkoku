@@ -174,6 +174,29 @@ public final class GenmaiInputController: ControllerCallback {
   /// suggestion window closed).
   public var aiSuggestionUpdate: (@MainActor () -> Task<Bool, Never>?)?
 
+  /// Not in Mozc: live conversion. The text to show instead of the kana of the composition in an output
+  /// (`AIConversionHook.liveConversionText`; nil: the composition is shown as it is).
+  public var aiLiveConversion: (@MainActor (Output) -> String?)?
+  /// Not in Mozc: whether live conversion is on (`AIConversionHook.isLiveConversionEnabled`).
+  public var aiLiveConversionEnabled: (@MainActor () -> Bool)?
+  /// Not in Mozc: for Enter on a live conversion whose AI result is still being computed, a task to await before
+  /// the text is committed (`AIConversionHook.liveCommitWait`, bounded). The key is queued like a conversion key.
+  public var aiLiveCommitGate: (@MainActor () -> Task<Void, Never>?)?
+  /// Not in Mozc: a live conversion was committed by inserting its text directly, without a result from Mozc
+  /// (`AIConversionHook.noteLiveCommit`).
+  public var aiLiveCommit: (@MainActor (String) -> Void)?
+
+  /// Not in Mozc: the text the composition replaced when romaji typed with another input source was typed again
+  /// (`retypeRomaji`); ESC on the composition puts it back. nil once anything of the composition was committed.
+  public private(set) var retypedText: String?
+
+  /// The live conversion shown as the marked text; nil: the composition is shown as it is.
+  public private(set) var liveText: String?
+  /// ESC showed the kana of the current composition again: no live conversion until the composition ends.
+  private var liveSuppressed = false
+  /// The key being evaluated is ESC: a composition of romaji typed again that ends by it is put back as it was.
+  private var restoresRetypedText = false
+
   /// Incremented by every `processOutput`: an AI suggestion refresh scheduled before is stale.
   private var outputGeneration = 0
   /// The pending AI suggestion refresh (tests).
@@ -346,6 +369,10 @@ public final class GenmaiInputController: ControllerCallback {
     }
 
     if newMode == .direct {
+      // Not in Mozc: a live conversion is committed as shown (OFF would commit its kana).
+      if let liveText {
+        commitLiveConversion(liveText, client: sender)
+      }
       // Turn off the IME and commit the composing text.
       var keyEvent = KeyEvent()
       keyEvent.specialKey = .off
@@ -388,6 +415,7 @@ public final class GenmaiInputController: ControllerCallback {
     guard let text else { return }
     sender?.insertText(text, replacementRange: replacementRange)
     replacementRange = kNotFoundRange
+    retypedText = nil
   }
 
   /// Launches the word register tool with the current selection range.
@@ -423,6 +451,10 @@ public final class GenmaiInputController: ControllerCallback {
 
     var sendingCommand = command
     if selectedRange.length == 0 {
+      // Not in Mozc: romaji typed with another input source right before the cursor is typed again here.
+      if retypeRomajiBeforeCursor(selectedRange, client: sender) {
+        return
+      }
       // Currently no range is selected for reconversion.  Tries to
       // invoke UNDO instead.
       invokeUndo(sender)
@@ -433,12 +465,140 @@ public final class GenmaiInputController: ControllerCallback {
       guard let text = sender.attributedSubstring(from: selectedRange)?.string else {
         return
       }
+      // Not in Mozc: selected romaji is typed again instead of being converted back to its reading (itself).
+      if composedString.length == 0, let keys = Self.romajiKeys(text) {
+        retypeRomaji(keys, replacing: text, range: selectedRange, before: nil, client: sender)
+        return
+      }
       sendingCommand.text = text
     }
 
     if let output = genmaiClient.sendCommand(sendingCommand) {
       replacementRange = selectedRange
       processOutput(output, client: sender)
+    }
+  }
+
+  // MARK: - Romaji typed with another input source (not in Mozc)
+
+  /// Longest run of romaji before the cursor that is typed again (UTF-16 units).
+  static let maxRetypeLength = 200
+
+  static func isRomajiLetter(_ scalar: Unicode.Scalar) -> Bool {
+    ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar)
+  }
+
+  /// Digits and the punctuation typed inside Japanese text.
+  static func isRomajiSymbol(_ scalar: Unicode.Scalar) -> Bool {
+    ("0"..."9").contains(scalar) || "-,.!?".unicodeScalars.contains(scalar)
+  }
+
+  /// What is typed in the Japanese mode for romaji written with another input source: the letters in lowercase,
+  /// digits and - , . ! ? as they are, spaces left out. nil when `text` has anything else or fewer than two
+  /// letters.
+  static func romajiKeys(_ text: String) -> String? {
+    var keys = String.UnicodeScalarView()
+    var letters = 0
+    for scalar in text.unicodeScalars {
+      if isRomajiLetter(scalar) {
+        letters += 1
+        keys.append(contentsOf: String(scalar).lowercased().unicodeScalars)
+      } else if isRomajiSymbol(scalar) {
+        keys.append(scalar)
+      } else if scalar != " " {
+        return nil
+      }
+    }
+    return letters >= 2 ? String(keys) : nil
+  }
+
+  /// The romaji `text` ends with: its last run of letters, digits and - , . ! ? that starts with a letter or a
+  /// digit, with the spaces after it (kyouhaiitenkidesu. of 「です。kyouhaiitenkidesu. 」). Empty: none.
+  static func romajiTail(_ text: String) -> Substring {
+    let scalars = text.unicodeScalars
+    var end = scalars.endIndex
+    while end > scalars.startIndex, scalars[scalars.index(before: end)] == " " {
+      end = scalars.index(before: end)
+    }
+    var start = end
+    while start > scalars.startIndex {
+      let previous = scalars.index(before: start)
+      guard isRomajiLetter(scalars[previous]) || isRomajiSymbol(scalars[previous]) else { break }
+      start = previous
+    }
+    while start < end, !isRomajiLetter(scalars[start]), !("0"..."9").contains(scalars[start]) {
+      start = scalars.index(after: start)
+    }
+    guard start < end, romajiKeys(String(scalars[start..<end])) != nil else { return "" }
+    return text[start...]
+  }
+
+  /// Types the romaji that ends at the cursor again (kyouha typed with the ABC layout → きょうは as a composition
+  /// that replaces it). false: there is none (or the application does not tell).
+  private func retypeRomajiBeforeCursor(_ selectedRange: NSRange, client sender: any TextInputClient) -> Bool {
+    guard composedString.length == 0, canSurroundingText(clientBundle) else { return false }
+    let location = selectedRange.location
+    let total = sender.length()
+    guard location > 0, total != NSNotFound, location <= total else { return false }
+    let length = min(location, Self.maxRetypeLength + kMaxAISurroundingLength)
+    guard
+      let text = sender.attributedSubstring(from: NSRange(location: location - length, length: length))?.string
+    else { return false }
+    let tail = Self.romajiTail(text)
+    guard !tail.isEmpty, tail.utf16.count <= Self.maxRetypeLength, let keys = Self.romajiKeys(String(tail)) else {
+      return false
+    }
+    let range = NSRange(location: location - tail.utf16.count, length: tail.utf16.count)
+    retypeRomaji(
+      keys, replacing: String(tail), range: range, before: String(text[..<tail.startIndex]), client: sender)
+    return true
+  }
+
+  /// Sends `keys` to the converter as typed in the hiragana mode; the composition replaces `range` of the client's
+  /// text (`original`). `before`: the text before the range (the left context), if known.
+  private func retypeRomaji(
+    _ keys: String, replacing original: String, range: NSRange, before: String?,
+    client sender: any TextInputClient
+  ) {
+    if mode != .hiragana {
+      switchMode(.hiragana, client: sender)
+      switchDisplayMode()
+    }
+    var context = Context()
+    if suppressSuggestion {
+      context.experimentalFeatures.append("google_search_box")
+    }
+    if let before {
+      context.precedingText = String(before.suffix(kMaxSurroundingLength))
+      aiSurroundingTextObserver?(String(before.suffix(kMaxAISurroundingLength)))
+    }
+    replacementRange = range
+    retypedText = original
+    var first = true
+    var last: Output?
+    for scalar in keys.unicodeScalars {
+      var key = KeyEvent()
+      key.keyCode = scalar.value
+      key.mode = mode
+      guard let output = genmaiClient.sendKey(key, context: first ? context : nil) else { break }
+      first = false
+      originalString.unicodeScalars.append(scalar)
+      if output.hasResult {
+        // (a setting that converts at punctuation: what was converted is committed by the next key)
+        processOutput(output, client: sender)
+        last = nil
+      } else {
+        last = output
+      }
+    }
+    if let last {
+      processOutput(last, client: sender)
+      scheduleAISuggestionRefresh(last, client: sender)
+    }
+    if composedString.length == 0 {
+      // nothing was composed: the text stays as it is
+      replacementRange = kNotFoundRange
+      retypedText = nil
     }
   }
 
@@ -506,7 +666,19 @@ public final class GenmaiInputController: ControllerCallback {
       }
     }
 
-    updateComposedString(output.preedit)
+    let composing = output.hasPreedit && !output.preedit.segment.isEmpty
+    // ESC on romaji typed again puts the text it replaced back (`evaluateKey`).
+    let cancelledRetype = composing ? nil : retypedText
+    if !composing {
+      liveSuppressed = false
+      retypedText = nil
+    }
+    defer {
+      if let cancelledRetype, restoresRetypedText {
+        commitText(cancelledRetype, client: sender)
+      }
+    }
+    updateComposedString(output.preedit, live: composing ? liveConversion(for: output) : nil)
     updateCandidates(output)
 
     if output.hasMode {
@@ -553,8 +725,9 @@ public final class GenmaiInputController: ControllerCallback {
   // MARK: - IMKServerInput Protocol
 
   /// Updates |composedString_| from the result of a key event and puts the updated composed string to
-  /// the client application.
-  public func updateComposedString(_ preedit: Genmai_Commands_Preedit?) {
+  /// the client application. Not in Mozc: `live` (a live conversion) is shown instead of the preedit's kana, as one
+  /// underlined clause with the cursor at its end.
+  public func updateComposedString(_ preedit: Genmai_Commands_Preedit?, live: String? = nil) {
     // If the last and the current composed string length is 0,
     // we don't update the composition.
     if composedString.length == 0 && (preedit?.segment.isEmpty ?? true) {
@@ -563,7 +736,13 @@ public final class GenmaiInputController: ControllerCallback {
 
     composedString.deleteCharacters(in: NSRange(location: 0, length: composedString.length))
     cursorPosition = -1
-    if let preedit {
+    liveText = nil
+    if let preedit, let live, !live.isEmpty, !preedit.segment.isEmpty {
+      liveText = live
+      composedString.append(
+        NSAttributedString(string: live, attributes: markAttributes(Int32(kTSMHiliteConvertedText))))
+      cursorPosition = composedString.length
+    } else if let preedit {
       cursorPosition = Int(preedit.cursor)
       for segment in preedit.segment {
         let highlightAttributes = markAttributes(Int32(kTSMHiliteSelectedConvertedText))
@@ -585,6 +764,11 @@ public final class GenmaiInputController: ControllerCallback {
   public func commitComposition(_ sender: (any TextInputClient)?) {
     flushQueuedKeys()
     if composedString.length == 0 {
+      return
+    }
+    // Not in Mozc: a live conversion is committed as shown, through Mozc when it is one of its candidates.
+    if let liveText {
+      commitLiveConversion(liveText, client: sender)
       return
     }
     commitText(composedString.string, client: sender)
@@ -835,7 +1019,7 @@ public final class GenmaiInputController: ControllerCallback {
       queuedKeys.append(QueuedKey(key: keyEvent, context: context, sender: sender))
       return true
     }
-    if let wait = aiConversionGate?(keyEvent) {
+    if let wait = gate(for: keyEvent) {
       queuedKeys.append(QueuedKey(key: keyEvent, context: context, sender: sender))
       let generation = queueGeneration
       Task { [weak self] in
@@ -844,13 +1028,127 @@ public final class GenmaiInputController: ControllerCallback {
       }
       return true
     }
+    return evaluateKey(keyEvent, context: context, client: sender)
+  }
+
+  /// Sends a key to the converter and shows its answer; a key that acts on a live conversion (Enter, ESC) is
+  /// handled here instead.
+  private func evaluateKey(_ keyEvent: KeyEvent, context: Context, client sender: (any TextInputClient)?) -> Bool {
+    if handleLiveConversionKey(keyEvent, client: sender) {
+      return true
+    }
     guard let output = genmaiClient.sendKey(keyEvent, context: context) else {
       return false
     }
 
+    restoresRetypedText =
+      keyEvent.hasSpecialKey && keyEvent.specialKey == .escape && keyEvent.modifierKeys.isEmpty
     processOutput(output, client: sender)
+    restoresRetypedText = false
     scheduleAISuggestionRefresh(output, client: sender)
     return output.consumed
+  }
+
+  /// The task to await before `key` is evaluated, if any: the AI result a conversion key or a live conversion's
+  /// Enter needs is still being computed.
+  private func gate(for key: KeyEvent) -> Task<Void, Never>? {
+    if let wait = aiConversionGate?(key) {
+      return wait
+    }
+    if Self.isLiveCommitKey(key), isLiveComposition {
+      return aiLiveCommitGate?()
+    }
+    return nil
+  }
+
+  // MARK: - Live conversion (not in Mozc)
+
+  /// Enter without modifiers.
+  static func isLiveCommitKey(_ key: KeyEvent) -> Bool {
+    key.hasSpecialKey && (key.specialKey == .enter || key.specialKey == .virtualEnter) && key.modifierKeys.isEmpty
+      && !key.hasKeyCode
+  }
+
+  /// A composition as typed: no conversion or prediction in progress, the cursor at its end, no temporary input
+  /// mode. Live conversion only replaces the text of such a composition.
+  static func isPlainComposition(_ output: Output) -> Bool {
+    guard output.consumed, !output.hasResult, output.hasPreedit, !output.preedit.segment.isEmpty,
+      !output.preedit.segment.contains(where: { $0.annotation == .highlight }),
+      output.status.mode == output.status.comebackMode
+    else {
+      return false
+    }
+    if output.hasCandidateWindow, !output.candidateWindow.candidate.isEmpty,
+      output.candidateWindow.category != .suggestion
+    {
+      return false
+    }
+    let length = output.preedit.segment.reduce(0) { $0 + $1.value.unicodeScalars.count }
+    return Int(output.preedit.cursor) == length
+  }
+
+  /// Live conversion applies to the composition on screen (shown converted or not yet).
+  private var isLiveComposition: Bool {
+    !liveSuppressed && aiLiveConversionEnabled?() == true && Self.isPlainComposition(rendererCommand.output)
+  }
+
+  /// The live conversion to show for `output`; nil: its composition as it is.
+  private func liveConversion(for output: Output) -> String? {
+    guard !liveSuppressed, let aiLiveConversion, Self.isPlainComposition(output) else {
+      return nil
+    }
+    return aiLiveConversion(output)
+  }
+
+  /// Enter commits the live conversion on screen, ESC shows the kana again (a second ESC goes to Mozc and
+  /// cancels the composition). Every other key is Mozc's: SPACE converts, the arrows move the cursor, etc.
+  private func handleLiveConversionKey(_ key: KeyEvent, client sender: (any TextInputClient)?) -> Bool {
+    if Self.isLiveCommitKey(key) {
+      guard isLiveComposition else { return false }
+      // An AI result that arrived since the last output (the wait before this key, or a refresh not run yet).
+      requestSuggestionAgain(rendererCommand.output.preedit, client: sender)
+      guard let liveText else { return false }  // nothing converted: Mozc commits the kana
+      commitLiveConversion(liveText, client: sender)
+      return true
+    }
+    if key.hasSpecialKey, key.specialKey == .escape, key.modifierKeys.isEmpty, !key.hasKeyCode, liveText != nil {
+      liveSuppressed = true
+      outputGeneration += 1
+      updateComposedString(rendererCommand.output.preedit)
+      return true
+    }
+    return false
+  }
+
+  /// Commits the live conversion `text`. When it is a candidate of the suggestion window, Mozc commits it
+  /// (SUBMIT_CANDIDATE: learned like a user choice, reported as the result). Otherwise (the AI result of the last
+  /// keystrokes did not arrive in time, or romaji is pending after it) the text is inserted as shown and Mozc's
+  /// composition is reverted.
+  private func commitLiveConversion(_ text: String, client sender: (any TextInputClient)?) {
+    let shown = rendererCommand.output
+    if shown.hasCandidateWindow, shown.candidateWindow.category == .suggestion,
+      let candidate = shown.candidateWindow.candidate.first(where: { $0.value == text })
+    {
+      var command = SessionCommand()
+      command.type = .submitCandidate
+      command.id = candidate.id
+      if let output = genmaiClient.sendCommand(command), output.consumed {
+        processOutput(output, client: sender)
+        return
+      }
+    }
+    commitText(text, client: sender)
+    liveSuppressed = false
+    var command = SessionCommand()
+    command.type = .revert
+    if let output = genmaiClient.sendCommand(command), output.consumed {
+      processOutput(output, client: sender)
+    } else {
+      outputGeneration += 1
+      clearCandidates()
+      updateComposedString(nil)
+    }
+    aiLiveCommit?(text)
   }
 
   // MARK: - AI suggestion refresh (not in Mozc)
@@ -868,8 +1166,14 @@ public final class GenmaiInputController: ControllerCallback {
     return Int(output.preedit.cursor) == length
   }
 
+  /// The AI result of the composition in `output` can still change what is on screen: its suggestion window, or
+  /// (live conversion) its text.
+  private func canRefresh(_ output: Output) -> Bool {
+    Self.canRefreshSuggestion(output) || (aiLiveConversionEnabled?() == true && Self.isPlainComposition(output))
+  }
+
   private func scheduleAISuggestionRefresh(_ output: Output, client sender: (any TextInputClient)?) {
-    guard let aiSuggestionUpdate, Self.canRefreshSuggestion(output), let update = aiSuggestionUpdate() else {
+    guard let aiSuggestionUpdate, canRefresh(output), let update = aiSuggestionUpdate() else {
       return
     }
     let generation = outputGeneration
@@ -885,25 +1189,40 @@ public final class GenmaiInputController: ControllerCallback {
   ) {
     // Stale: another output since (keys, commands, conversion), keys waiting for the AI, the window replaced.
     guard generation == outputGeneration, queuedKeys.isEmpty, rendererCommand.output.preedit == preedit,
-      Self.canRefreshSuggestion(rendererCommand.output)
+      canRefresh(rendererCommand.output)
     else {
       return
     }
+    guard let output = requestSuggestionAgain(preedit, client: sender) else { return }
+    // The exact (refined) conversion may still replace the fast one after a typing pause.
+    scheduleAISuggestionRefresh(output, client: sender)
+  }
+
+  /// Re-requests the suggestion of the unchanged composition `preedit` (MOVE_CURSOR to its cursor position) and
+  /// shows what changed: the candidate window and, with live conversion, the text. nil when Mozc did not answer
+  /// with the same composition (whatever it answered is shown).
+  @discardableResult
+  private func requestSuggestionAgain(
+    _ preedit: Genmai_Commands_Preedit, client sender: (any TextInputClient)?
+  ) -> Output? {
     var command = SessionCommand()
     command.type = .moveCursor
     command.cursorPosition = preedit.cursor
-    guard let output = genmaiClient.sendCommand(command) else { return }
+    guard let output = genmaiClient.sendCommand(command) else { return nil }
     guard output.consumed, !output.hasResult, output.preedit == preedit else {
       // Not expected (the composition is unchanged): show whatever Mozc answered.
       processOutput(output, client: sender)
-      return
+      return nil
     }
     outputGeneration += 1
+    let live = liveConversion(for: output)
+    if live != liveText {
+      updateComposedString(output.preedit, live: live)
+    }
     if output.candidateWindow != rendererCommand.output.candidateWindow {
       updateCandidates(output)
     }
-    // The exact (refined) conversion may still replace the fast one after a typing pause.
-    scheduleAISuggestionRefresh(output, client: sender)
+    return output
   }
 
   /// Waits for the scheduled AI suggestion refreshes (tests).
@@ -920,7 +1239,7 @@ public final class GenmaiInputController: ControllerCallback {
     guard generation == queueGeneration else { return }  // flushed meanwhile
     var skipGate = waited
     while let next = queuedKeys.first {
-      if !skipGate, let wait = aiConversionGate?(next.key) {
+      if !skipGate, let wait = gate(for: next.key) {
         Task { [weak self] in
           await wait.value
           self?.drainQueuedKeys(generation, waited: true)
@@ -945,9 +1264,7 @@ public final class GenmaiInputController: ControllerCallback {
   /// A queued key that Mozc does not consume cannot be passed back to the application any more; during a
   /// composition (the only time keys are queued) Mozc consumes practically every key.
   private func sendQueued(_ queued: QueuedKey) {
-    guard let output = genmaiClient.sendKey(queued.key, context: queued.context) else { return }
-    processOutput(output, client: queued.sender)
-    scheduleAISuggestionRefresh(output, client: queued.sender)
+    _ = evaluateKey(queued.key, context: queued.context, client: queued.sender)
   }
 
   /// `-handleEvent:` for NSEventTypeCursorUpdate: re-sends the marked text.

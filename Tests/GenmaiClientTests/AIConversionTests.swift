@@ -23,6 +23,11 @@ final class FakeAugmenter: ConversionAugmenter, Sendable {
     var results: [String: [String]] = [:]
     var background: [String: Task<Bool, Never>] = [:]
     var advice: AIDictionaryAdvice?
+    var choiceAdvice: AIChoiceAdvice?
+    /// The model's scores of whole texts (`scores`); texts that are not listed cannot be scored.
+    var scores: [String: Double] = [:]
+    /// Whether `invalidateDictionaryResults` drops the results (a real augmenter converts again).
+    var dropsResults = false
   }
   let lock = Mutex(State())
   let respond: @Sendable (String, String) async throws -> [String]
@@ -47,7 +52,13 @@ final class FakeAugmenter: ConversionAugmenter, Sendable {
   }
   func convert(reading: String, context: String, maxResults: Int) async throws -> [String] {
     lock.withLock { $0.converted.append((reading, context)) }
-    let texts = try await respond(reading, context)
+    var texts = try await respond(reading, context)
+    // like the real augmenter: the remembered choices are applied before the result is stored
+    if let choices = lock.withLock({ $0.choiceAdvice }) {
+      texts = await choices.apply(texts, reading: reading) { candidates in
+        await self.scores(candidates, reading: reading, context: context)
+      }
+    }
     lock.withLock { $0.results[reading + "\u{0}" + context] = texts }
     return Array(texts.prefix(maxResults))
   }
@@ -64,6 +75,27 @@ final class FakeAugmenter: ConversionAugmenter, Sendable {
   }
   func setDictionaryAdvice(_ advice: AIDictionaryAdvice?) {
     lock.withLock { $0.advice = advice }
+  }
+  func setChoiceAdvice(_ advice: AIChoiceAdvice?) {
+    lock.withLock { $0.choiceAdvice = advice }
+  }
+  var hasChoiceAdvice: Bool { lock.withLock { $0.choiceAdvice != nil } }
+  /// The model's scores of whole texts; from now on results are dropped when they are invalidated.
+  func setScores(_ scores: [String: Double]) {
+    lock.withLock {
+      $0.scores = scores
+      $0.dropsResults = true
+    }
+  }
+  func scores(_ texts: [String], reading: String, context: String) async -> [Double?] {
+    lock.withLock { s in texts.map { s.scores[$0] } }
+  }
+  func invalidateDictionaryResults() {
+    lock.withLock {
+      if $0.dropsResults {
+        $0.results.removeAll()
+      }
+    }
   }
 
   /// Simulates a speculation in flight: `resultUpdate` returns a task that stores `texts` (as ready) when
@@ -1155,3 +1187,354 @@ struct AIConversionHookTests {
     }
   }
 }
+
+// MARK: - Learning from corrections in the session layer
+
+/// The hook with `AIChoiceMemory`: a fake model that always writes 橋 for はし, with given scores of the texts.
+@MainActor
+@Suite(.serialized, .enabled(if: ossDataAvailable, "Data/genmai.data is missing (run Tools/build_data.sh)"))
+struct AIChoiceLearningTests {
+  static let table = [
+    "はしをわたりはじめた": ["橋を渡り始めた"],
+    "はしがおれた": ["橋が折れた"],
+    "はしをかける": ["橋を架ける"],
+  ]
+  /// The model prefers 橋 by 3 / 1 / 17.
+  static let scores: [String: Double] = [
+    "橋を渡り始めた": -5, "箸を渡り始めた": -8,
+    "橋が折れた": -5, "箸が折れた": -6,
+    "橋を架ける": -3, "箸を架ける": -20,
+  ]
+
+  func makeAI(_ change: (inout AIConversionSettings) -> Void = { _ in }) -> (SessionDriver, AIConversionHook, FakeAugmenter)
+  {
+    let fake = FakeAugmenter(Self.table)
+    fake.setScores(Self.scores)
+    var settings = AIConversionSettings(enabled: true, timeoutMilliseconds: 1000)
+    change(&settings)
+    let memory = AIChoiceMemory(storage: .memory, now: { Date(timeIntervalSince1970: 1_800_000_000) })
+    let hook = AIConversionHook(augmenter: fake, settings: settings, choices: memory)
+    return (SessionDriver(SessionHandlerBackend(aiHook: hook)), hook, fake)
+  }
+
+  /// Converts はしをわたりはじめた (shown: 橋を…), chooses 箸を for the first segment and commits.
+  func correct(_ ai: SessionDriver) async -> String {
+    var output = await ai.convert("hashiwowatarihajimeta")
+    for _ in 0..<20 where SessionDriver.segments(output).first != "箸を" {
+      output = ai.special(.space)
+    }
+    return ai.special(.enter)?.result.value ?? ""
+  }
+
+  func cancel(_ ai: SessionDriver) {
+    ai.special(.escape)
+    ai.special(.escape)
+  }
+
+  /// A corrected segment is remembered as a word and weighed with the model's scores: the word is used where the
+  /// model is no surer of its own than it was, also with another particle, and not where the model is sure.
+  @Test func aCorrectionIsRememberedAsAWord() async throws {
+    try await withScopedProfile {
+      let (ai, hook, fake) = makeAI()
+      #expect(fake.hasChoiceAdvice)
+      #expect(await correct(ai) == "箸を渡り始めた")
+      await hook.waitForLearning()
+      // the model preferred 橋 by 3: the biases move apart by 3 + slack
+      #expect(hook.choices.entries.map(\.reading) == ["はし", "はし"])
+      #expect(hook.choices.bias(reading: "はし", surface: "箸") == (3 + AIChoiceMemory.slack) / 2)
+      #expect(hook.choices.bias(reading: "はし", surface: "橋") == -(3 + AIChoiceMemory.slack) / 2)
+      // another particle: no segment the user corrected (the `rejected` rule does not apply), the model prefers 橋 by 1
+      #expect(SessionDriver.preedit(await ai.convert("hashigaoreta")) == "箸が折れた")
+      cancel(ai)
+      // the model prefers 橋 by 17: it stays, although 橋を is a segment the user replaced
+      #expect(SessionDriver.preedit(await ai.convert("hashiwokakeru")) == "橋を架ける")
+      cancel(ai)
+      #expect(SessionDriver.preedit(await ai.convert("hashiwowatarihajimeta")) == "箸を渡り始めた")
+      cancel(ai)
+    }
+  }
+
+  /// Undoing the commit (Ctrl+Backspace) takes back what was learned from it, as Mozc does with its own learning.
+  @Test func undoingTheCommitTakesTheCorrectionBack() async throws {
+    try await withScopedProfile {
+      let (ai, hook, _) = makeAI()
+      #expect(await correct(ai) == "箸を渡り始めた")
+      await hook.waitForLearning()
+      #expect(hook.choices.bias(reading: "はし", surface: "箸") == (3 + AIChoiceMemory.slack) / 2)
+      var undo = SessionCommand()
+      undo.type = .undo
+      _ = ai.client.sendCommand(undo)
+      #expect(hook.choices.isEmpty)
+      cancel(ai)
+      #expect(SessionDriver.preedit(await ai.convert("hashigaoreta")) == "橋が折れた")
+      cancel(ai)
+    }
+  }
+
+  /// `learn_choices` off: nothing is remembered and the model's word comes back where no corrected segment is.
+  @Test func offNothingIsRemembered() async throws {
+    try await withScopedProfile {
+      let (ai, hook, fake) = makeAI { $0.learnChoices = false }
+      #expect(!fake.hasChoiceAdvice)
+      #expect(await correct(ai) == "箸を渡り始めた")
+      await hook.waitForLearning()
+      #expect(hook.choices.isEmpty)
+      #expect(SessionDriver.preedit(await ai.convert("hashigaoreta")) == "橋が折れた")
+      cancel(ai)
+    }
+  }
+
+  /// `teach` (evaluation) learns like a commit without one: only the memory changes the next conversion. A
+  /// correction back to the model's word moves the biases the other way.
+  @Test func teachAndCorrectingBack() async throws {
+    try await withScopedProfile {
+      let (ai, hook, _) = makeAI()
+      #expect(SessionDriver.preedit(await ai.convert("hashiwowatarihajimeta")) == "橋を渡り始めた")
+      #expect(await hook.teach(committedText: "橋を渡り始めた").isEmpty)
+      let corrections = await hook.teach(committedText: "箸を渡り始めた")
+      #expect(corrections == [AIChoiceMemory.Correction(reading: "はし", shown: "橋", chosen: "箸")])
+      cancel(ai)
+      #expect(SessionDriver.preedit(await ai.convert("hashiwowatarihajimeta")) == "箸を渡り始めた")
+      cancel(ai)
+      #expect(SessionDriver.preedit(await ai.convert("hashigaoreta")) == "箸が折れた")
+      // back to 橋 here: the model preferred it by 1 and the biases gave 箸 3 + slack; afterwards 橋 wins here by
+      // the slack, with the model's 1 and the biases' slack - 1
+      #expect(await hook.teach(committedText: "橋が折れた").count == 1)
+      cancel(ai)
+      #expect(hook.choices.bias(reading: "はし", surface: "橋") == (AIChoiceMemory.slack - 1) / 2)
+      #expect(hook.choices.bias(reading: "はし", surface: "箸") == -(AIChoiceMemory.slack - 1) / 2)
+      #expect(SessionDriver.preedit(await ai.convert("hashigaoreta")) == "橋が折れた")
+      cancel(ai)
+    }
+  }
+
+  /// A correction that counts as certain (evaluation of the plain replacement rule) wins everywhere.
+  @Test func teachWithAMarginIsARule() async throws {
+    try await withScopedProfile {
+      let (ai, hook, _) = makeAI()
+      await ai.convert("hashiwowatarihajimeta")
+      #expect(await hook.teach(committedText: "箸を渡り始めた", margin: 1000).count == 1)
+      cancel(ai)
+      #expect(hook.choices.bias(reading: "はし", surface: "箸") == AIChoiceMemory.maxBias)
+      #expect(SessionDriver.preedit(await ai.convert("hashiwokakeru")) == "箸を架ける")
+      cancel(ai)
+    }
+  }
+
+  /// Nothing is remembered in incognito mode, and clearing the conversion history clears the memory.
+  @Test func followsMozcsLearningRules() async throws {
+    try await withScopedProfile {
+      let (ai, hook, _) = makeAI()
+      var config = try #require(ai.client.getConfig())
+      config.incognitoMode = true
+      #expect(ai.client.setConfig(config))
+      #expect(await correct(ai) == "箸を渡り始めた")
+      await hook.waitForLearning()
+      #expect(hook.choices.isEmpty)
+      config.incognitoMode = false
+      #expect(ai.client.setConfig(config))
+      #expect(await correct(ai) == "箸を渡り始めた")
+      await hook.waitForLearning()
+      #expect(!hook.choices.isEmpty)
+      #expect(ai.client.clearUserHistory())
+      #expect(hook.choices.isEmpty)
+    }
+  }
+}
+
+// MARK: - Live conversion in the session layer
+
+/// What the hook gives the input controller for live conversion (`liveConversionText`, `liveCommitWait`,
+/// `noteLiveCommit`), with a fake model.
+@MainActor
+@Suite(.serialized, .enabled(if: ossDataAvailable, "Data/genmai.data is missing (run Tools/build_data.sh)"))
+struct AILiveConversionTests {
+  func makeAI(_ fake: FakeAugmenter, live: Bool = true) -> (SessionDriver, AIConversionHook) {
+    let settings = AIConversionSettings(enabled: true, timeoutMilliseconds: 1000, liveConversion: live)
+    let memory = AIChoiceMemory(storage: .memory)
+    let hook = AIConversionHook(augmenter: fake, settings: settings, choices: memory)
+    return (SessionDriver(SessionHandlerBackend(aiHook: hook)), hook)
+  }
+
+  /// The live conversion text for an output of the session.
+  func live(_ hook: AIConversionHook, _ output: Output?) -> String? {
+    output.flatMap { hook.liveConversionText(for: $0) }
+  }
+
+  static func ready(_ results: [String: [String]]) -> FakeAugmenter {
+    let fake = FakeAugmenter { _, _ in [] }
+    fake.lock.withLock { s in
+      for (reading, texts) in results {
+        s.results[reading + "\u{0}"] = texts
+      }
+    }
+    return fake
+  }
+
+  /// The text of a composition whose AI result is ready is what the conversion key gives.
+  @Test func theTextIsWhatTheConversionKeyGives() async throws {
+    try await withScopedProfile {
+      let (ai, hook) = makeAI(Self.ready(["はしをわたりはじめた": ["橋を渡り始めた"]]))
+      #expect(hook.isLiveConversionEnabled)
+      let typed = try #require(ai.type("hashiwowatarihajimeta"))
+      #expect(SessionDriver.preedit(typed) == "はしをわたりはじめた")
+      #expect(hook.liveConversionText(for: typed) == "橋を渡り始めた")
+      // a conversion is Mozc's to show
+      let converted = try #require(await ai.space())
+      #expect(SessionDriver.preedit(converted) == "橋を渡り始めた")
+      #expect(hook.liveConversionText(for: converted) == nil)
+    }
+  }
+
+  @Test func offByDefault() async throws {
+    try await withScopedProfile {
+      #expect(!AIConversionSettings().liveConversion)
+      let (ai, hook) = makeAI(Self.ready(["はしをわたりはじめた": ["橋を渡り始めた"]]), live: false)
+      #expect(!hook.isLiveConversionEnabled)
+      let typed = try #require(ai.type("hashiwowatarihajimeta"))
+      #expect(hook.liveConversionText(for: typed) == nil)
+      #expect(hook.liveCommitWait() == nil)
+    }
+  }
+
+  /// Until the result of the last keystrokes is there, the last result stays, with the kana (and the romaji
+  /// letter) typed since; nothing is shown before the first result and where the result is the kana itself.
+  @Test func theLastResultStaysWhileTyping() async throws {
+    try await withScopedProfile {
+      let (ai, hook) = makeAI(Self.ready(["はしを": ["橋を"], "はしをわたる": ["橋を渡る"], "あ": ["あ"]]))
+      #expect(live(hook, ai.type("hashi")) == nil)
+      #expect(live(hook, ai.type("wo")) == "橋を")
+      #expect(live(hook, ai.type("wa")) == "橋をわ")
+      let pending = try #require(ai.type("t"))
+      #expect(SessionDriver.preedit(pending) == "はしをわｔ")
+      #expect(hook.liveConversionText(for: pending) == "橋をわｔ")
+      #expect(live(hook, ai.type("aru")) == "橋を渡る")
+      // after deleting a character the last result does not fit any more
+      #expect(live(hook, ai.special(.backspace)) == nil)
+      ai.special(.escape)
+      #expect(live(hook, ai.type("a")) == nil)
+    }
+  }
+
+  /// Enter also waits for the exact conversion that follows the fast one.
+  @Test func theCommitWaitsForTheExactConversion() async throws {
+    try await withScopedProfile {
+      let fake = FakeAugmenter { _, _ in [] }
+      let (ai, hook) = makeAI(fake)
+      let fast = fake.startBackground(reading: "はしを", context: "", texts: ["箸を"])
+      let typed = try #require(ai.type("hashiwo"))
+      let first = try #require(hook.liveCommitWait())
+      fast()
+      await first.value
+      #expect(hook.liveConversionText(for: typed) == "箸を")
+      // the exact conversion that follows the fast one is in flight
+      let exact = fake.startBackground(reading: "はしを", context: "", texts: ["橋を"])
+      let second = try #require(hook.liveCommitWait())
+      exact()
+      await second.value
+      #expect(hook.liveCommitWait() == nil)
+      // the input controller asks the suggestion again before it commits
+      var command = SessionCommand()
+      command.type = .moveCursor
+      command.cursorPosition = typed.preedit.cursor
+      let refreshed = try #require(ai.client.sendCommand(command))
+      #expect(hook.liveConversionText(for: refreshed) == "橋を")
+    }
+  }
+
+  /// Enter waits for the result in flight, at most `live_commit_wait_ms`.
+  @Test func theCommitWaitsForTheResultInFlight() async throws {
+    try await withScopedProfile {
+      let fake = FakeAugmenter { _, _ in [] }
+      let (ai, hook) = makeAI(fake)
+      let release = fake.startBackground(reading: "はしを", context: "", texts: ["橋を"])
+      let typed = try #require(ai.type("hashiwo"))
+      #expect(hook.liveConversionText(for: typed) == nil)
+      let wait = try #require(hook.liveCommitWait())
+      release()
+      await wait.value
+      #expect(hook.liveCommitWait() == nil)  // the result is there
+      #expect(hook.liveConversionText(for: typed) == "橋を")
+
+      // a result that does not arrive: the wait ends by itself
+      let never = fake.startBackground(reading: "はしをわ", context: "", texts: [])
+      ai.type("wa")
+      let bounded = try #require(hook.liveCommitWait())
+      let clock = ContinuousClock()
+      let start = clock.now
+      await bounded.value
+      #expect(clock.now - start < .seconds(2))
+      never()
+    }
+  }
+
+  /// Romaji written with another input source is typed again by the input controller on the reconversion command
+  /// (`GenmaiInputController.retypeRomaji`): with the default key map Ctrl+Shift+R asks for it, and the keys it
+  /// sends compose like typed ones (shown converted by live conversion).
+  @Test func theReconversionKeyAndRetypedRomaji() async throws {
+    try await withScopedProfile {
+      let (ai, hook) = makeAI(Self.ready(["はしを": ["橋を"]]))
+      var key = KeyEvent()
+      key.keyCode = ("r" as Unicode.Scalar).value
+      key.modifierKeys = [.ctrl, .shift]
+      key.mode = .hiragana
+      let asked = try #require(ai.client.sendKey(key))
+      #expect(asked.consumed)
+      #expect(asked.callback.sessionCommand.type == .convertReverse)
+      #expect(live(hook, ai.type("hashiwo")) == "橋を")
+    }
+  }
+
+  /// A text the input controller inserted itself is left context for the next composition.
+  @Test func anInsertedTextIsLeftContext() async throws {
+    try await withScopedProfile {
+      let fake = Self.ready(["はしを": ["橋を"]])
+      let (ai, hook) = makeAI(fake)
+      #expect(live(hook, ai.type("hashiwo")) == "橋を")
+      hook.noteLiveCommit("橋を")
+      // committed as shown: a later commit of the same reading does not correct it
+      #expect(hook.shownConversion == nil)
+      var revert = SessionCommand()
+      revert.type = .revert
+      _ = ai.client.sendCommand(revert)
+      await ai.convert("wataru")
+      #expect(fake.converted.last?.reading == "わたる")
+      #expect(fake.converted.last?.context == "橋を")
+    }
+  }
+
+  /// Committing the kana instead of the conversion the composition showed corrects it; a text that was only the
+  /// first row of the suggestion window is not corrected by committing the kana as typed.
+  @Test func onlyADisplayedConversionIsCorrected() async throws {
+    try await withScopedProfile {
+      for live in [false, true] {
+        let (ai, hook) = makeAI(Self.ready(["はしを": ["橋を"]]), live: live)
+        let typed = try #require(ai.type("hashiwo"))
+        #expect(hook.shownConversion?.text == "橋を")
+        #expect(hook.shownConversion?.displayed == false)
+        #expect((hook.liveConversionText(for: typed) != nil) == live)
+        #expect(hook.shownConversion?.displayed == live)
+        #expect(ai.special(.enter)?.result.value == "はしを")
+        #expect(hook.choices.isEmpty == !live)
+        if live {
+          #expect(hook.choices.bias(reading: "はし", surface: "はし") > 0)
+          #expect(hook.choices.bias(reading: "はし", surface: "橋") < 0)
+        }
+      }
+    }
+  }
+
+  /// The kana of a whole composition of several words committed instead of its conversion (ESC and Enter in the
+  /// input controller) is what the user typed, not a choice of each word: nothing is learned.
+  @Test func severalWordsCommittedAsKanaAreNotLearned() async throws {
+    try await withScopedProfile {
+      let (ai, hook) = makeAI(Self.ready(["はしをわたる": ["橋を渡る"]]), live: true)
+      let typed = try #require(ai.type("hashiwowataru"))
+      #expect(hook.liveConversionText(for: typed) == "橋を渡る")
+      #expect(hook.shownConversion?.displayed == true)
+      #expect(ai.special(.enter)?.result.value == "はしをわたる")
+      #expect(hook.choices.isEmpty)
+    }
+  }
+}
+

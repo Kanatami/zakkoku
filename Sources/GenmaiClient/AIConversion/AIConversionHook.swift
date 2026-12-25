@@ -63,6 +63,29 @@ public final class AIConversionHook: Sendable {
     /// The last AI suggestion shown (`reading` in preedit form → the text on top), kept on screen until the AI
     /// result for the extended composition is ready.
     var lastSuggestion: Suggestion?
+    /// Live conversion: what the conversion key would show for `reading` (the last ready AI result merged into
+    /// Mozc's conversion), whether or not it differs from Mozc's own suggestion.
+    var live: Suggestion?
+    /// The conversion made last (after the conversion key, or as the first suggestion): what a commit of the same
+    /// reading is compared with to learn the user's corrections (`AIChoiceMemory`), if the user saw it in the
+    /// composition (`ShownConversion.displayed`).
+    var shown: ShownConversion?
+  }
+
+  /// A conversion as it was shown: Mozc's segments with their top candidates (the AI result merged).
+  public struct ShownConversion: Equatable, Sendable {
+    /// The conversion key (the segments' keys joined).
+    public var key: String
+    /// The reading the model got (the key in the preedit character form) and its left context.
+    public var reading: String
+    public var context: String
+    public var pieces: [AIConversionMerger.Piece]
+    /// Whether the composition showed it: after the conversion key, or as the live conversion. A text that was
+    /// only the first row of the suggestion window is not what the user corrects by committing something else
+    /// (the kana as typed, mostly).
+    public var displayed = true
+
+    public var text: String { pieces.map(\.value).joined() }
   }
 
   struct Suggestion {
@@ -82,6 +105,10 @@ public final class AIConversionHook: Sendable {
     var rejected: [AIConversionMerger.Piece] = []
     /// The last wait started by `conversionWait`.
     var lastWait: WaitRecord?
+    /// The scoring of the last corrections (`AIChoiceMemory.refine`).
+    var learning: Task<Void, Never>?
+    /// The corrections learned from the last commit (`revertLearning`).
+    var lastLearned: [AIChoiceMemory.Correction] = []
   }
 
   struct WaitRecord {
@@ -117,12 +144,16 @@ public final class AIConversionHook: Sendable {
   /// the model's order.
   private let readingCheck = Mutex(ReadingCheckState())
 
+  /// The user's corrections, remembered as biases on the model's scores (setting `learn_choices`).
+  public let choices: AIChoiceMemory
+
   public init(
     augmenter: any ConversionAugmenter, settings: AIConversionSettings = AIConversionSettings(),
-    debugLog: AIConversionDebugLog = AIConversionDebugLog()
+    debugLog: AIConversionDebugLog = AIConversionDebugLog(), choices: AIChoiceMemory = AIChoiceMemory()
   ) {
     self.augmenter = augmenter
     self.debugLog = debugLog
+    self.choices = choices
     apply(settings)
   }
 
@@ -146,8 +177,19 @@ public final class AIConversionHook: Sendable {
     }
     debugLog.configure(enabled: s.enabled && s.debugLog)
     augmenter.configure(s)
+    let scores = s.enabled && s.learnChoices && s.choiceScores
+    if (previous.enabled && previous.learnChoices && previous.choiceScores) != scores
+      || !choiceAdviceSet.withLock({ $0 })
+    {
+      choiceAdviceSet.withLock { $0 = true }
+      augmenter.setChoiceAdvice(scores ? AIChoiceAdvice(choices) : nil)
+    } else if previous.choiceHints != s.choiceHints {
+      augmenter.invalidateDictionaryResults()
+    }
     startReadingCheckIfNeeded()
   }
+
+  private let choiceAdviceSet = Mutex(false)
 
   // MARK: - Reading check
 
@@ -217,8 +259,23 @@ public final class AIConversionHook: Sendable {
                 return scorer.lattice(reading)
               },
               properNouns: { [weak self] reading in
-                guard let weight = self?.settings.dictionaryWeight, weight > 0 else { return [] }
-                return scorer.bestPath(reading)?.properNouns.map(\.surface) ?? []
+                guard let self else { return [] }
+                let settings = self.settings
+                var nouns: [(start: Int, surface: String)] = []
+                if settings.dictionaryWeight > 0 {
+                  nouns = scorer.bestPath(reading)?.properNouns.map { ($0.start, $0.surface) } ?? []
+                }
+                // The words the user chose in corrections, wherever their reading is in the composition.
+                if settings.learnChoices, settings.choiceHints {
+                  for hint in self.choices.hints(reading: reading)
+                  where !nouns.contains(where: { $0.surface == hint.surface }) {
+                    nouns.append(hint)
+                  }
+                  nouns = nouns.enumerated().sorted {
+                    ($0.element.start, $0.offset) < ($1.element.start, $1.offset)
+                  }.map(\.element)
+                }
+                return nouns.map(\.surface)
               },
               draft: { [weak self] reading in
                 guard let weight = self?.settings.dictionaryWeight, weight > 0 else { return nil }
@@ -353,6 +410,7 @@ public final class AIConversionHook: Sendable {
       if reading.isEmpty {
         session.lastReading = ""
         session.lastSuggestion = nil
+        session.live = nil
       } else if reading != session.lastReading {
         session.lastReading = reading
         if s.settings.enabled {
@@ -444,15 +502,16 @@ public final class AIConversionHook: Sendable {
       let (texts, dropped) = candidateTexts(raw, key: key, settings: settings)
       record.texts = texts
       record.unreadable = dropped
-      let rejected = Set(state.withLock { $0.rejected })
       record.outcome = AIConversionMerger.apply(
         texts, to: segments, request: request, converter: converter, maxCandidates: settings.candidateCount,
-        rejected: { rejected.contains($0) }, keepsDictionaryWord: dictionaryWordRule(settings))
+        rejected: rejectedRule(reading: reading, settings), keepsDictionaryWord: dictionaryWordRule(settings))
     }
     let finished = record
+    let shown = ShownConversion(key: key, reading: reading, context: context, pieces: Self.topPieces(segments))
     state.withLock {
       $0.lastConversion = finished
       $0.aiSegments[$0.activeSession] = finished.outcome.aiSegments
+      $0.sessions[$0.activeSession]?.shown = shown
     }
     if debugLog.isEnabled {
       let source: AIConversionDebugLog.Source =
@@ -482,6 +541,25 @@ public final class AIConversionHook: Sendable {
   func conversionContext(_ segments: Segments) -> String {
     let context = self.context()
     return context.isEmpty ? Self.suffix(segments.historyValue()) : context
+  }
+
+  /// The conversion segments with their top candidates (what the preedit shows, per segment).
+  static func topPieces(_ segments: Segments) -> [AIConversionMerger.Piece] {
+    (0..<segments.conversionSegmentsSize).map {
+      let segment = segments.conversionSegment($0)
+      return AIConversionMerger.Piece(
+        key: segment.key, value: segment.candidatesSize > 0 ? segment.candidate(0).value : segment.key)
+    }
+  }
+
+  /// The AI texts the user replaced by another candidate do not go on top again (`rejected`), unless the remembered
+  /// choices kept the word on purpose for this composition: the model scored the user's word against it and is
+  /// surer of its own than it was when the user replaced it (`AIChoiceMemory.keptSurfaces`).
+  private func rejectedRule(reading: String, _ settings: AIConversionSettings) -> (AIConversionMerger.Piece) -> Bool {
+    let rejected = Set(state.withLock { $0.rejected })
+    guard !rejected.isEmpty else { return { _ in false } }
+    let kept = settings.learnChoices ? choices.keptSurfaces(reading: reading) : []
+    return { piece in rejected.contains(piece) && !kept.contains(where: { piece.value.contains($0) }) }
   }
 
   /// The joined top candidates of the conversion segments (what the preedit shows).
@@ -534,12 +612,13 @@ public final class AIConversionHook: Sendable {
     guard converter.startConversion(conversionRequest, conversion), conversion.conversionSegmentsSize > 0 else {
       return
     }
-    let rejected = Set(state.withLock { $0.rejected })
     let outcome = AIConversionMerger.apply(
       texts, to: conversion, request: conversionRequest, converter: converter,
-      maxCandidates: settings.candidateCount, rejected: { rejected.contains($0) },
+      maxCandidates: settings.candidateCount, rejected: rejectedRule(reading: reading, settings),
       keepsDictionaryWord: dictionaryWordRule(settings))
     let shown = Self.topValue(conversion)
+    let shownConversion = ShownConversion(
+      key: key, reading: reading, context: context, pieces: Self.topPieces(conversion), displayed: false)
     let segment = segments.mutableConversionSegment(0)
     let engineTop = segment.candidatesSize > 0 ? segment.candidate(0).value : ""
     // Carry only an actual AI correction. Extending a dictionary prediction
@@ -547,6 +626,8 @@ public final class AIConversionHook: Sendable {
     state.withLock { s in
       s.sessions[s.activeSession]?.lastSuggestion =
         shown != engineTop && shown != reading ? Suggestion(reading: reading, text: shown) : nil
+      s.sessions[s.activeSession]?.live = Suggestion(reading: reading, text: shown)
+      s.sessions[s.activeSession]?.shown = shownConversion
     }
     if shown != engineTop {
       // Marked like the conversion's AI candidates (not when Mozc's suggestion already agrees); committing it
@@ -608,16 +689,287 @@ public final class AIConversionHook: Sendable {
     return augmenter.resultUpdate(reading: reading, context: context)
   }
 
+  // MARK: - Live conversion (asked by the input controller after every output)
+
+  /// A plain composition with the cursor at its end, in hiragana mode: its reading (as `compositionReading`) and the
+  /// romaji still being typed after it (shown as it is). nil for anything else (conversion, prediction, cursor
+  /// inside the composition, temporary or non-hiragana input mode).
+  static func liveParts(_ output: Output) -> (reading: String, pending: String)? {
+    let reading = compositionReading(output)
+    guard !reading.isEmpty, output.consumed, !output.hasResult else { return nil }
+    if output.hasStatus {
+      guard output.status.mode == .hiragana, output.status.comebackMode == .hiragana else { return nil }
+    }
+    let preedit = output.preedit.segment.map(\.value).joined()
+    guard Int(output.preedit.cursor) == preedit.unicodeScalars.count else { return nil }
+    var pending = ""
+    var rest = preedit
+    while let last = rest.unicodeScalars.last, isRomajiLetter(last) {
+      pending.unicodeScalars.insert(rest.unicodeScalars.removeLast(), at: pending.unicodeScalars.startIndex)
+    }
+    // A pending "n" is part of the reading (ん).
+    if rest + "ん" == reading { pending = "" }
+    return (reading, pending)
+  }
+
+  /// Live conversion: the text to show instead of the kana of the composition in `output`, or nil to show the
+  /// composition as it is (live conversion off, no AI result for this composition yet, the result is the kana
+  /// itself). Until the AI result of the last keystrokes arrives, the last result stays, extended by the kana typed
+  /// since (今日は + い), so that the text does not fall back to kana on every keystroke.
+  public func liveConversionText(for output: Output) -> String? {
+    guard augmenter.isReady, let (reading, pending) = Self.liveParts(output) else { return nil }
+    let request: (Suggestion?, String, AIConversionSettings)? = state.withLock { s in
+      guard s.settings.enabled, s.settings.liveConversion, let session = s.sessions[s.activeSession] else {
+        return nil
+      }
+      return (session.live, Self.suffix(session.surrounding + session.committed), s.settings)
+    }
+    guard let (shown, context, settings) = request else { return nil }
+    var live = shown
+    // Where Mozc made no suggestion for this composition (suggestions turned off or suppressed for the window,
+    // nothing predicted), `augmentSuggestion` did not run: the AI's own top is shown, not merged into Mozc's
+    // conversion.
+    if live?.reading != reading,
+      let raw = augmenter.readyResult(reading: reading, context: context, maxResults: settings.candidateCount),
+      let top = candidateTexts(raw, key: reading, settings: settings).texts.first
+    {
+      let own = Suggestion(reading: reading, text: top)
+      state.withLock { $0.sessions[$0.activeSession]?.live = own }
+      live = own
+    }
+    guard let live, reading.hasPrefix(live.reading) else { return nil }
+    let text = live.text + reading.dropFirst(live.reading.count) + pending
+    guard text != output.preedit.segment.map(\.value).joined() else { return nil }
+    // The composition shows the conversion from now on: committing another text for its reading corrects it.
+    state.withLock { s in
+      if s.sessions[s.activeSession]?.shown?.reading == live.reading {
+        s.sessions[s.activeSession]?.shown?.displayed = true
+      }
+    }
+    return text
+  }
+
+  /// Whether the live conversion of the composition in `output` is the AI result of its whole reading (not the
+  /// last result extended by the kana typed since). Diagnostics and evaluation; call it after
+  /// `liveConversionText(for:)`.
+  public func isLiveConversionCurrent(for output: Output) -> Bool {
+    guard let (reading, _) = Self.liveParts(output) else { return false }
+    return state.withLock { $0.sessions[$0.activeSession]?.live?.reading == reading }
+  }
+
+  /// Whether live conversion is on (AI conversion enabled and `live_conversion` set).
+  public var isLiveConversionEnabled: Bool {
+    state.withLock { $0.settings.enabled && $0.settings.liveConversion }
+  }
+
+  /// Live conversion on and the AI result of the active session's composition still being computed: a task that
+  /// finishes when the result is there or after `timeout` (nil: `live_commit_wait_ms`), whichever comes first.
+  /// The result is the exact conversion: where only the fast one is there, the exact one that follows it after
+  /// `refine_delay_ms` is awaited as well (HardBench typed at 120 ms per kana, Enter right after the last kana:
+  /// the fast conversion is right for 198 of 400, the exact one for 305).
+  /// The caller awaits it before Enter commits, so that the text typed last is committed converted (committing
+  /// the last result with the kana typed since costs the user far more than the wait; the measurement behind the
+  /// default is at `AIConversionSettings.defaultLiveCommitWaitMilliseconds`). nil: nothing to wait for.
+  public func liveCommitWait(timeout: Duration? = nil) -> Task<Void, Never>? {
+    guard augmenter.isReady else { return nil }
+    let request: (String, String, Int, Duration)? = state.withLock { s in
+      guard s.settings.enabled, s.settings.liveConversion,
+        let session = s.sessions[s.activeSession], !session.lastReading.isEmpty
+      else { return nil }
+      return (
+        session.lastReading, Self.suffix(session.surrounding + session.committed), s.settings.candidateCount,
+        timeout ?? s.settings.liveCommitWait
+      )
+    }
+    guard let (reading, context, count, limit) = request else { return nil }
+    let augmenter = self.augmenter
+    let fast = augmenter.readyResult(reading: reading, context: context, maxResults: count) != nil
+    if fast, augmenter.resultInfo(reading: reading, context: context)?.exact != false { return nil }
+    // the fast conversion in flight, or (it is there) the exact one
+    guard let update = augmenter.resultUpdate(reading: reading, context: context) else { return nil }
+    let deadline = ContinuousClock.now + limit
+    return Task.detached {
+      let (events, sink) = AsyncStream<Void>.makeStream()
+      let work = Task.detached {
+        _ = await update.value
+        if !fast, augmenter.resultInfo(reading: reading, context: context)?.exact == false,
+          let exact = augmenter.resultUpdate(reading: reading, context: context)
+        {
+          _ = await exact.value
+        }
+        sink.yield()
+      }
+      let timer = Task.detached {
+        try? await Task.sleep(until: deadline, clock: .continuous)
+        sink.yield()
+      }
+      for await _ in events { break }
+      work.cancel()
+      timer.cancel()
+      sink.finish()
+    }
+  }
+
+  /// The input controller committed a live conversion by inserting `text` itself (Mozc's composition was
+  /// reverted, so no result was reported): `text` is part of the left context from now on.
+  public func noteLiveCommit(_ text: String) {
+    state.withLock { s in
+      guard var session = s.sessions[s.activeSession] else { return }
+      session.committed = Self.suffix(session.committed + text)
+      session.lastReading = ""
+      session.lastSuggestion = nil
+      session.live = nil
+      // committed as shown: nothing a later commit of the same reading could correct
+      session.shown = nil
+      s.sessions[s.activeSession] = session
+    }
+  }
+
+  // MARK: - Learning from corrections (`AIChoiceMemory`)
+
+  /// Where Mozc learns nothing (incognito mode, history learning off, requests without the user history), nothing
+  /// is remembered either. (In a password field the session commits the composition without converting it.)
+  static func mayLearn(_ request: ConversionRequest) -> Bool {
+    !request.incognitoMode() && request.options().enableUserHistoryForConversion
+      && request.config().historyLearningLevel == .defaultHistory
+  }
+
+  /// A commit: compared with the conversion shown for the same reading. Segments the user changed are corrections;
+  /// they count at once and are weighed with the model's scores as soon as those are there. (Not learned: several
+  /// words committed as kana at once.)
+  private func learnChoices(_ request: ConversionRequest, committed: [AIConversionMerger.Piece]) {
+    let (settings, shown): (AIConversionSettings, ShownConversion?) = state.withLock { s in
+      let shown = s.sessions[s.activeSession]?.shown
+      s.sessions[s.activeSession]?.shown = nil
+      s.lastLearned = []
+      return (s.settings, shown)
+    }
+    guard settings.enabled, settings.learnChoices, Self.mayLearn(request), let shown,
+      committed.map(\.key).joined() == shown.key
+    else { return }
+    let differences = AIChoiceMemory.differences(shown: shown.pieces, committed: committed)
+    guard !differences.isEmpty else {
+      choices.noteCommitted(reading: shown.key, text: shown.text)
+      return
+    }
+    guard shown.displayed else { return }
+    // The whole composition committed as its kana (ESC back to the kana and Enter, the hiragana or katakana
+    // key): what the user typed, not words chosen one by one. A single word is taken as a choice (りんご for
+    // 林檎); several at once would make all of them kana from then on.
+    if differences.count > 1,
+      Japanese.katakanaToHiragana(committed.map(\.value).joined()) == Japanese.katakanaToHiragana(shown.key)
+    {
+      return
+    }
+    learn(differences, shown: shown)
+  }
+
+  /// `margin`: evaluation only (how much the model is taken to prefer the shown text, instead of its scores).
+  private func learn(
+    _ differences: [AIChoiceMemory.Difference], shown: ShownConversion, margin: Double? = nil
+  ) {
+    for difference in differences {
+      choices.learn(difference.correction, margin: margin)
+    }
+    state.withLock { $0.lastLearned = differences.map(\.correction) }
+    augmenter.invalidateDictionaryResults()
+    if debugLog.isEnabled {
+      let words = differences.map { "\($0.correction.reading):\($0.correction.shown)→\($0.correction.chosen)" }
+      debugLog.write(
+        AIConversionDebugLog.Event(
+          source: .learned, reading: shown.reading, context: shown.context, latency: nil,
+          texts: differences.map(\.text), shown: shown.text, note: words.joined(separator: " ")))
+    }
+    guard margin == nil else { return }
+    let augmenter = self.augmenter
+    let choices = self.choices
+    let previous = state.withLock { $0.learning }
+    let task = Task.detached {
+      await previous?.value
+      let scores = await augmenter.scores(
+        [shown.text] + differences.map(\.text), reading: shown.reading, context: shown.context)
+      guard scores.count == differences.count + 1, let base = scores[0] else { return }
+      for (difference, score) in zip(differences, scores.dropFirst()) {
+        if let score {
+          choices.refine(difference.correction, margin: base - score)
+        }
+      }
+      // results computed meanwhile used the provisional biases
+      augmenter.invalidateDictionaryResults()
+    }
+    state.withLock { $0.learning = task }
+  }
+
+  /// Waits until the corrections learned so far have their scores (tests, evaluation).
+  public func waitForLearning() async {
+    await state.withLock { $0.learning }?.value
+  }
+
+  /// The conversion shown last in the active session (tests, evaluation).
+  public var shownConversion: ShownConversion? {
+    state.withLock { $0.sessions[$0.activeSession]?.shown }
+  }
+
+  /// Evaluation: learns as if the conversion shown last in the active session had been corrected to `text` and
+  /// committed, with the model's scores. Returns the corrections (none if `text` is what was shown or does not
+  /// read as the conversion's key).
+  @discardableResult
+  public func teach(committedText text: String, margin: Double? = nil) async -> [AIChoiceMemory.Correction] {
+    guard let shown = shownConversion else { return [] }
+    let differences = AIChoiceMemory.differences(shown: shown.pieces, committedText: text)
+    guard !differences.isEmpty else { return [] }
+    learn(differences, shown: shown, margin: margin)
+    await waitForLearning()
+    augmenter.invalidateDictionaryResults()
+    return differences.map(\.correction)
+  }
+
+  /// The user undid the last commit (Mozc reverts what it learned from it): the corrections learned from it are
+  /// taken back too.
+  func revertLearning() {
+    let corrections = state.withLock { s in
+      defer { s.lastLearned = [] }
+      return s.lastLearned
+    }
+    guard !corrections.isEmpty else { return }
+    for correction in corrections {
+      choices.revert(correction)
+    }
+    augmenter.invalidateDictionaryResults()
+  }
+
+  /// The user deleted a candidate from the history (Mozc forgets it): the words remembered in it go too.
+  func candidateDeletedFromHistory(reading: String, text: String) {
+    if choices.forget(wordsIn: text, reading: reading) > 0 {
+      augmenter.invalidateDictionaryResults()
+    }
+  }
+
+  /// The user cleared the conversion history: the remembered corrections go with it.
+  func userHistoryCleared() {
+    choices.clear()
+    state.withLock { $0.rejected.removeAll() }
+    augmenter.invalidateDictionaryResults()
+  }
+
   /// Called before Mozc finishes (commits) a conversion: an AI text the user replaced is remembered, so that
   /// the AI does not override the user's choice (which Mozc learns) next time.
-  func willFinishConversion(_ segments: Segments) {
+  func willFinishConversion(_ request: ConversionRequest, _ segments: Segments) {
     var committed: [String: String] = [:]
+    var pieces: [AIConversionMerger.Piece] = []
     for i in 0..<segments.conversionSegmentsSize {
       let segment = segments.conversionSegment(i)
       if segment.candidatesSize > 0 {
-        committed[segment.key] = segment.candidate(0).value
+        let candidate = segment.candidate(0)
+        committed[segment.key] = candidate.value
+        // a prediction's key is its whole reading (longer than the segment's when it completes the composition)
+        pieces.append(
+          AIConversionMerger.Piece(key: candidate.key.isEmpty ? segment.key : candidate.key, value: candidate.value))
+      } else {
+        pieces.append(AIConversionMerger.Piece(key: segment.key, value: segment.key))
       }
     }
+    learnChoices(request, committed: pieces)
     let values = committed
     state.withLock { s in
       guard let pieces = s.aiSegments.removeValue(forKey: s.activeSession), !pieces.isEmpty else { return }
@@ -746,7 +1098,10 @@ public final class AugmentedEngine: EngineInterface {
     return reloaded
   }
   public func clearUserHistory() -> Bool {
-    defer { hook.dictionaryChanged() }
+    defer {
+      hook.userHistoryCleared()
+      hook.dictionaryChanged()
+    }
     return base.clearUserHistory()
   }
   public func clearUserPrediction() -> Bool {
@@ -808,17 +1163,26 @@ public final class AugmentingConverter: ConverterInterface {
     base.prependCandidates(request, segment, segments)
   }
   public func finishConversion(_ request: ConversionRequest, _ segments: Segments) {
-    hook.willFinishConversion(segments)
+    hook.willFinishConversion(request, segments)
     base.finishConversion(request, segments)
     hook.didFinishConversion()
   }
   public func cancelConversion(_ segments: Segments) { base.cancelConversion(segments) }
   public func resetConversion(_ segments: Segments) { base.resetConversion(segments) }
-  public func revertConversion(_ segments: Segments) { base.revertConversion(segments) }
+  public func revertConversion(_ segments: Segments) {
+    // as Mozc: only the commit made last, and only once
+    let undone = segments.revertId != 0
+    base.revertConversion(segments)
+    if undone {
+      hook.revertLearning()
+    }
+  }
   public func deleteCandidateFromHistory(_ segments: Segments, _ segmentIndex: Int, _ candidateIndex: Int)
     -> Bool
   {
-    base.deleteCandidateFromHistory(segments, segmentIndex, candidateIndex)
+    let candidate = segments.segment(segmentIndex).candidate(candidateIndex)
+    hook.candidateDeletedFromHistory(reading: candidate.key, text: candidate.value)
+    return base.deleteCandidateFromHistory(segments, segmentIndex, candidateIndex)
   }
   public func reconstructHistory(_ segments: Segments, _ precedingText: String) -> Bool {
     base.reconstructHistory(segments, precedingText)

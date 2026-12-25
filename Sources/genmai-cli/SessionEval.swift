@@ -101,7 +101,8 @@ final class SessionEvalRunner {
     var keys = 0
   }
 
-  func run(_ item: EvalItem) async -> ItemResult {
+  /// `afterConversion`: called with the converted text while the conversion is still on screen (before ESC).
+  func run(_ item: EvalItem, afterConversion: ((String) async -> Void)? = nil) async -> ItemResult {
     hook?.noteSurroundingText(item.context)
     var context = Context()
     context.precedingText = String(item.context.suffix(20))
@@ -160,6 +161,7 @@ final class SessionEvalRunner {
     }
     let busy2 = GenmaiConverter.busyStats.seconds
     let top = converted?.preedit.segment.map(\.value).joined() ?? ""
+    await afterConversion?(top)
     var escape = KeyEvent()
     escape.specialKey = .escape
     _ = client.sendKey(escape)

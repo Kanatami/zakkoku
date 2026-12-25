@@ -51,6 +51,15 @@ public protocol ConversionAugmenter: AnyObject, Sendable {
   /// (`AIConversionHook` sets one built on `AIDictionaryScorer`).
   func setDictionaryAdvice(_ advice: AIDictionaryAdvice?)
   func invalidateDictionaryResults()
+
+  /// The user's remembered choices (`AIChoiceMemory`), applied to each result after the dictionary's say and
+  /// before it is stored or returned; nil: none.
+  func setChoiceAdvice(_ advice: AIChoiceAdvice?)
+
+  /// The model's scores (log-probabilities) of `texts` as conversions of the whole `reading` after `context`, to
+  /// compare the texts with each other; nil for a text that cannot be scored (the model is not loaded, the reading
+  /// and the text are too long for one sequence).
+  func scores(_ texts: [String], reading: String, context: String) async -> [Double?]
 }
 
 /// What the dictionary adds to an AI result.
@@ -101,5 +110,9 @@ public struct AIResultInfo: Equatable, Sendable {
 
 extension ConversionAugmenter {
   public func invalidateDictionaryResults() {}
+  public func setChoiceAdvice(_ advice: AIChoiceAdvice?) {}
+  public func scores(_ texts: [String], reading: String, context: String) async -> [Double?] {
+    texts.map { _ in nil }
+  }
   public var isReady: Bool { status == .ready }
 }
