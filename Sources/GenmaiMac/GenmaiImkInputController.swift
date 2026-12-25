@@ -260,6 +260,7 @@ open class GenmaiImkInputController: IMKInputController {
       core.aiLiveConversionEnabled = { [weak aiHook] in aiHook?.isLiveConversionEnabled ?? false }
       core.aiLiveCommitGate = { [weak aiHook] in aiHook?.liveCommitWait() }
       core.aiLiveCommit = { [weak aiHook] text in aiHook?.noteLiveCommit(text) }
+      core.typingLog = TypingLog(isEnabled: { [weak aiHook] in aiHook?.settings.typingLog ?? false })
     }
     // The C++ also sets up the client bundle from |inputClient| at init.
     core.setupClientBundle(inputClient)

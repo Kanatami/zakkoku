@@ -402,12 +402,25 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
 - **Settings:** `<profile>/ai_conversion.json` (`AIConversionSettings`: `enabled`, `timeout_ms`, `candidates`,
   `model_directory`, `reading_check`, `dictionary_weight`, `dictionary_proposal_weight`, `debug_log`,
   `live_conversion`, `learn_choices`, `choice_hints`, `choice_scores`, `live_commit_wait_ms`, `refine_delay_ms`,
-  `suggestions_in_conversion`, `typo_correction`),
+  `suggestions_in_conversion`, `typo_correction`, `typing_log`),
   edited in the settings tab "AI" and re-read on the reload notification. `model_directory`, `reading_check`, the
   dictionary weights, `debug_log`, `choice_hints`, `choice_scores`, `live_commit_wait_ms`, `refine_delay_ms` and
-  `suggestions_in_conversion` and `typo_correction` have
+  `suggestions_in_conversion`, `typo_correction` and `typing_log` have
   no UI (development / diagnosis);
   the model folder is managed by the installer, so the AI tab shows only which model and release is installed.
+- **Typing log (opt-in, `"typing_log": true`, not in Mozc):** the user's own typing as material for improvements, in
+  `<profile>/typing-log/` (0700, files 0600, one JSONL file per day, never deleted or sent). *Never commit these
+  files or copy their text into tests or this repository.*
+  - `ime-<date>.jsonl` (`TypingLog` in GenmaiMac, called by `GenmaiInputController`, written on a background queue):
+    `key`, `passed` (left to the application), `compose` (kana, text shown; `removed` / `added` / `at` /
+    `shown_before` when kana were deleted or replaced), `candidates`, `commit`, `end` (`committed` or `cancelled`).
+    `c` numbers the compositions.
+  - `keys-<date>.jsonl` (`Tools/typing-recorder`, a separate application started by launchd: a listen-only event
+    tap): every key in every application with any input source, clicks, and for a deleting key under ABC the text
+    it deleted as far as the keys since the last click or cursor movement tell. Separate from the IME because the
+    Input Monitoring permission belongs to the ad hoc signature, which changes with every build. macOS delivers no
+    keys to event taps during secure input (password fields).
+  - `Tools/typing-recorder/install.sh [--stop | --start | --remove]`, `show.py [--day D] [--fixes]`.
 - **Debug log (opt-in):** `"debug_log": true` appends one line per AI event to `<profile>/ai_debug.log` (rotated at
   8 MB): source (`ready` / `awaited` / `timeout` / `error` / `suggestion` / `refine`), reading, last 40 characters of
   context, latency, n-best and what was shown. **It contains the typed text**; turn it off after diagnosing.

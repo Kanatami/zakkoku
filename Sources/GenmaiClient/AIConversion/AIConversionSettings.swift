@@ -51,6 +51,9 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
   /// most likely meant (`AITypoCorrector`), in the suggestion's first row and in the live conversion. The conversion
   /// key converts what was typed. On by default; no UI.
   public var typoCorrection: Bool
+  /// Not in Mozc: everything typed with the input method is logged (`TypingLog` in GenmaiMac). Off by default; no
+  /// UI. Independent of `enabled`.
+  public var typingLog: Bool
   /// The words learned from corrections are also given to the model as hints in its prompt (no UI).
   public var choiceHints: Bool
   /// The words learned from corrections are scored by the model against the AI's top (no UI; off: only the hints).
@@ -92,7 +95,8 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     liveConversion: Bool = false, learnChoices: Bool = true, choiceHints: Bool = false, choiceScores: Bool = true,
     liveCommitWaitMilliseconds: Int = AIConversionSettings.defaultLiveCommitWaitMilliseconds,
     refineDelayMilliseconds: Int = AIConversionSettings.defaultRefineDelayMilliseconds,
-    suggestionsInConversion: Bool = true, typoCorrection: Bool = true
+    suggestionsInConversion: Bool = true, typoCorrection: Bool = true,
+    typingLog: Bool = false
   ) {
     self.enabled = enabled
     self.timeoutMilliseconds = timeoutMilliseconds
@@ -107,6 +111,7 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     self.learnChoices = learnChoices
     self.suggestionsInConversion = suggestionsInConversion
     self.typoCorrection = typoCorrection
+    self.typingLog = typingLog
     self.choiceHints = choiceHints
     self.choiceScores = choiceScores
     self.liveCommitWaitMilliseconds = liveCommitWaitMilliseconds
@@ -127,6 +132,7 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     case learnChoices = "learn_choices"
     case suggestionsInConversion = "suggestions_in_conversion"
     case typoCorrection = "typo_correction"
+    case typingLog = "typing_log"
     case choiceHints = "choice_hints"
     case choiceScores = "choice_scores"
     case liveCommitWaitMilliseconds = "live_commit_wait_ms"
@@ -159,6 +165,7 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     suggestionsInConversion =
       try c.decodeIfPresent(Bool.self, forKey: .suggestionsInConversion) ?? suggestionsInConversion
     typoCorrection = try c.decodeIfPresent(Bool.self, forKey: .typoCorrection) ?? typoCorrection
+    typingLog = try c.decodeIfPresent(Bool.self, forKey: .typingLog) ?? typingLog
     choiceHints = try c.decodeIfPresent(Bool.self, forKey: .choiceHints) ?? choiceHints
     choiceScores = try c.decodeIfPresent(Bool.self, forKey: .choiceScores) ?? choiceScores
     liveCommitWaitMilliseconds =

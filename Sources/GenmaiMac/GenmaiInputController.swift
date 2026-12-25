@@ -186,6 +186,9 @@ public final class GenmaiInputController: ControllerCallback {
   /// (`AIConversionHook.noteLiveCommit`).
   public var aiLiveCommit: (@MainActor (String) -> Void)?
 
+  /// Not in Mozc: the log of everything typed (`typing_log`); nil or turned off: nothing is recorded.
+  public var typingLog: TypingLog?
+
   /// Not in Mozc: the text the composition replaced when romaji typed with another input source was typed again
   /// (`retypeRomaji`); ESC on the composition puts it back. nil once anything of the composition was committed.
   public private(set) var retypedText: String?
@@ -284,6 +287,7 @@ public final class GenmaiInputController: ControllerCallback {
     needsModeSync = true
     aiSurroundingTextObserver?("")
     setupClientBundle(sender)
+    typingLog?.focus(clientBundle, active: true)
     if rendererCommand.visible, let renderer {
       renderer.execCommand(rendererCommand)
     }
@@ -296,6 +300,7 @@ public final class GenmaiInputController: ControllerCallback {
 
   public func deactivateServer(_ sender: (any TextInputClient)?) {
     flushQueuedKeys()
+    typingLog?.focus(clientBundle, active: false)
     var clearCommand = RendererCommand()
     clearCommand.type = .update
     clearCommand.visible = false
@@ -414,6 +419,7 @@ public final class GenmaiInputController: ControllerCallback {
   public func commitText(_ text: String?, client sender: (any TextInputClient)?) {
     guard let text else { return }
     sender?.insertText(text, replacementRange: replacementRange)
+    typingLog?.commit(text)
     replacementRange = kNotFoundRange
     retypedText = nil
   }
@@ -756,6 +762,10 @@ public final class GenmaiInputController: ControllerCallback {
       replacementRange = kNotFoundRange
     }
 
+    typingLog?.compose(
+      kana: preedit?.segment.map { $0.key.isEmpty ? $0.value : $0.key }.joined() ?? "", shown: composedString.string,
+      live: liveText != nil, cursor: cursorPosition)
+
     // Update the composed string of the client applications.
     client?.setMarkedText(
       composedString, selectionRange: selectionRange(), replacementRange: replacementRange)
@@ -858,6 +868,12 @@ public final class GenmaiInputController: ControllerCallback {
     }
     rendererCommand.type = .update
     rendererCommand.output = output
+    if let typingLog {
+      let window = output.candidateWindow
+      typingLog.candidates(
+        window.candidate.map(\.value),
+        focused: window.hasFocusedIndex ? window.candidate.first { $0.index == window.focusedIndex }?.value : nil)
+    }
 
     // Runs delayedUpdateCandidates in the next event loop.
     // This is because some applications like Google Docs with Chrome returns
@@ -1034,12 +1050,16 @@ public final class GenmaiInputController: ControllerCallback {
   /// Sends a key to the converter and shows its answer; a key that acts on a live conversion (Enter, ESC) is
   /// handled here instead.
   private func evaluateKey(_ keyEvent: KeyEvent, context: Context, client sender: (any TextInputClient)?) -> Bool {
+    let keyName = typingLog == nil ? "" : Self.logName(keyEvent)
+    typingLog?.key(
+      keyName, mode: "\(keyEvent.mode)", app: clientBundle, before: context.hasPrecedingText ? context.precedingText : nil)
     if handleLiveConversionKey(keyEvent, client: sender) {
       return true
     }
     guard let output = genmaiClient.sendKey(keyEvent, context: context) else {
       return false
     }
+    if !output.consumed { typingLog?.passed(keyName) }
 
     restoresRetypedText =
       keyEvent.hasSpecialKey && keyEvent.specialKey == .escape && keyEvent.modifierKeys.isEmpty
@@ -1047,6 +1067,19 @@ public final class GenmaiInputController: ControllerCallback {
     restoresRetypedText = false
     scheduleAISuggestionRefresh(output, client: sender)
     return output.consumed
+  }
+
+  /// A key in the typing log: the character or the name of the key, after its modifiers (ctrl+shift+r, backspace).
+  static func logName(_ key: KeyEvent) -> String {
+    var name = key.modifierKeys.map { "\($0)" }
+    if key.hasSpecialKey {
+      name.append("\(key.specialKey)")
+    } else if key.hasKeyCode, let scalar = Unicode.Scalar(key.keyCode) {
+      name.append(String(Character(scalar)))
+    } else if key.hasKeyString {
+      name.append(key.keyString)
+    }
+    return name.joined(separator: "+")
   }
 
   /// The task to await before `key` is evaluated, if any: the AI result a conversion key or a live conversion's
