@@ -284,6 +284,11 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   was. Without romaji before the cursor the command is Mozc's (undo of the last commit; a selection with other
   text is converted back). It needs an application that tells the text before the cursor
   (`attributedSubstring(from:)`); elsewhere select the romaji first.
+- **Switching the input source on macOS 27 (`Tools/input-source/`, local use):** `use-genmai.sh` makes ABC and
+  Genmai's hiragana mode the enabled input sources, `use-google.sh` ABC and Google Japanese Input's. macOS 27
+  accepts the activation of a third-party input mode neither from System Settings nor from the API: the scripts
+  write `AppleEnabledThirdPartyInputSources` and make the system read it again by enabling and disabling the US
+  layout (`tisreg.swift`, built on first use). `tisreg register <Genmai.app>` registers a newly installed app.
 - **Taking over what another input method learned (`UserHistoryImport`, not in Mozc):** `genmai-cli
   import-history [--mozc-profile DIR]... [--tsv FILE]... [--profile DIR] [--dry-run]` adds entries to the user
   history (`.history.db`, the prediction shown while typing) that it does not have; its own entries stay as they
