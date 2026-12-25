@@ -244,6 +244,15 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   candidate window; stale refreshes (another output meanwhile, queued keys, different preedit) are ignored.
 - **Candidate window stability:** size and position change in one `setFrame`; `CandidatePlacement.keepSide` keeps
   the window above the preedit for the rest of a composition once it went there; unchanged lists are not redrawn.
+- **Suggestions kept by the conversion key (setting `suggestions_in_conversion`, default on, no UI; not in
+  Mozc):** in Mozc the conversion key gives the candidates with the reading typed and the suggestions (which
+  complete it: 梅林 for うめ) are reached with TAB only. Here the suggestion window of the composition is
+  remembered (`noteShownSuggestions`, at most 8 rows, none for a part of the composition) and
+  `addShownSuggestions` puts its rows after the first candidate of the conversion, in the order shown, before the
+  other candidates (a row the conversion has anyway moves there). Only for a conversion of one segment. The first
+  candidate stays what the conversion key gives. A suggestion that completes the composition keeps its own
+  reading: Mozc learns it with that reading, and it does not count as a replacement of the AI text
+  (`willFinishConversion`) or as a correction (`learnChoices`).
 - **Reading check (`AIReadingChecker`):** before merging (conversion and suggestion), AI candidates that cannot be
   read as the conversion key are dropped; the order is kept and if none passes the first stays. Lenient by design
   (one possible reading suffices; an exact reverse-conversion check lost correct answers): both sides are folded
@@ -346,9 +355,11 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   committed earlier in the same field can be repeated.
 - **Settings:** `<profile>/ai_conversion.json` (`AIConversionSettings`: `enabled`, `timeout_ms`, `candidates`,
   `model_directory`, `reading_check`, `dictionary_weight`, `dictionary_proposal_weight`, `debug_log`,
-  `live_conversion`, `learn_choices`, `choice_hints`, `choice_scores`, `live_commit_wait_ms`, `refine_delay_ms`),
+  `live_conversion`, `learn_choices`, `choice_hints`, `choice_scores`, `live_commit_wait_ms`, `refine_delay_ms`,
+  `suggestions_in_conversion`),
   edited in the settings tab "AI" and re-read on the reload notification. `model_directory`, `reading_check`, the
-  dictionary weights, `debug_log`, `choice_hints`, `choice_scores`, `live_commit_wait_ms` and `refine_delay_ms` have
+  dictionary weights, `debug_log`, `choice_hints`, `choice_scores`, `live_commit_wait_ms`, `refine_delay_ms` and
+  `suggestions_in_conversion` have
   no UI (development / diagnosis);
   the model folder is managed by the installer, so the AI tab shows only which model and release is installed.
 - **Debug log (opt-in):** `"debug_log": true` appends one line per AI event to `<profile>/ai_debug.log` (rotated at

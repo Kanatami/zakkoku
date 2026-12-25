@@ -794,6 +794,61 @@ struct AIConversionHookTests {
     return (SessionDriver(SessionHandlerBackend(aiHook: hook)), hook)
   }
 
+  /// `suggestions_in_conversion`: the suggestions on screen follow the first candidate of the conversion, and one
+  /// that completes the composition is committed and learned with its own reading.
+  @Test func spaceKeepsTheSuggestionsShown() async throws {
+    try await withScopedProfile {
+      let plain = SessionDriver(SessionHandlerBackend())
+      plain.type("ume")
+      let mozc = SessionDriver.candidates(plain.special(.space))
+      let (ai, _) = makeAI(FakeAugmenter { _, _ in [] })
+      // something to suggest: a longer word typed before
+      ai.type("umebayashi")
+      ai.special(.space)
+      ai.special(.enter)
+      let typed = try #require(ai.type("ume"))
+      let suggested = typed.candidateWindow.candidate.map(\.value)
+      let completion = try #require(suggested.first { !mozc.contains($0) })
+      let converted = try #require(ai.special(.space))
+      let candidates = SessionDriver.candidates(converted)
+      // the first candidate is the conversion's, the suggestions follow in the order shown, then the rest
+      #expect(candidates.first == mozc.first)
+      let expected = suggested.filter { $0 != mozc.first }
+      #expect(Array(candidates.dropFirst().prefix(expected.count)) == expected)
+      #expect(Set(candidates).isSuperset(of: mozc))
+      // nothing twice that Mozc does not have twice itself (the transliterations repeat its candidates)
+      #expect(candidates.count - Set(candidates).count == mozc.count - Set(mozc).count)
+      #expect(candidates.count == mozc.count + expected.filter { !mozc.contains($0) }.count)
+      // the next SPACE selects the first of them; committed, it is suggested again
+      var selected = converted
+      for _ in 0...(candidates.firstIndex(of: completion) ?? 0) where SessionDriver.preedit(selected) != completion {
+        selected = try #require(ai.special(.space))
+      }
+      #expect(SessionDriver.preedit(selected) == completion)
+      let committed = try #require(ai.special(.enter))
+      #expect(committed.result.value == completion)
+      #expect(committed.preedit.segment.isEmpty)
+      #expect(ai.type("ume")?.candidateWindow.candidate.map(\.value).contains(completion) == true)
+    }
+  }
+
+  /// `suggestions_in_conversion` off: the conversion key gives Mozc's candidates.
+  @Test func spaceGivesOnlyTheConversionWhenSwitchedOff() async throws {
+    try await withScopedProfile {
+      let plain = SessionDriver(SessionHandlerBackend())
+      var settings = Self.enabled
+      settings.suggestionsInConversion = false
+      let (ai, _) = makeAI(FakeAugmenter { _, _ in [] }, settings: settings)
+      for driver in [plain, ai] {
+        driver.type("umebayashi")
+        driver.special(.space)
+        driver.special(.enter)
+        driver.type("ume")
+      }
+      #expect(SessionDriver.candidates(ai.special(.space)) == SessionDriver.candidates(plain.special(.space)))
+    }
+  }
+
   @Test func aiTopComesFirstAndIsMarked() async throws {
     try await withScopedProfile {
       let plain = SessionDriver(SessionHandlerBackend())

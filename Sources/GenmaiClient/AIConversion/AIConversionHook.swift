@@ -70,6 +70,8 @@ public final class AIConversionHook: Sendable {
     /// reading is compared with to learn the user's corrections (`AIChoiceMemory`), if the user saw it in the
     /// composition (`ShownConversion.displayed`).
     var shown: ShownConversion?
+    /// The suggestions shown last for the composition (`suggestions_in_conversion`).
+    var suggestions: ShownSuggestions?
   }
 
   /// A conversion as it was shown: Mozc's segments with their top candidates (the AI result merged).
@@ -92,6 +94,60 @@ public final class AIConversionHook: Sendable {
     var reading: String
     var text: String
   }
+
+  /// The suggestion window of a composition: the conversion key of the composition (`key`) and its rows.
+  struct ShownSuggestions {
+    /// What is needed of a `Candidate` to put it into a conversion's segment.
+    struct Row {
+      var key: String
+      var value: String
+      var contentKey: String
+      var contentValue: String
+      var description: String
+      var cost: Int32
+      var wcost: Int32
+      var structureCost: Int32
+      var attributes: UInt32
+      var lid: UInt16
+      var rid: UInt16
+
+      init(_ candidate: Candidate) {
+        key = candidate.key
+        value = candidate.value
+        contentKey = candidate.contentKey
+        contentValue = candidate.contentValue
+        description = candidate.description
+        cost = candidate.cost
+        wcost = candidate.wcost
+        structureCost = candidate.structureCost
+        attributes = candidate.attributes
+        lid = candidate.lid
+        rid = candidate.rid
+      }
+
+      var candidate: Candidate {
+        let candidate = Candidate()
+        candidate.key = key
+        candidate.value = value
+        candidate.contentKey = contentKey
+        candidate.contentValue = contentValue
+        candidate.description = description
+        candidate.cost = cost
+        candidate.wcost = wcost
+        candidate.structureCost = structureCost
+        candidate.attributes = attributes
+        candidate.lid = lid
+        candidate.rid = rid
+        return candidate
+      }
+    }
+
+    var key: String
+    var rows: [Row]
+  }
+
+  /// At most this many suggestions are kept for the conversion key.
+  static let maxSuggestionsInConversion = 8
 
   struct State {
     var settings = AIConversionSettings()
@@ -411,6 +467,7 @@ public final class AIConversionHook: Sendable {
         session.lastReading = ""
         session.lastSuggestion = nil
         session.live = nil
+        session.suggestions = nil
       } else if reading != session.lastReading {
         session.lastReading = reading
         if s.settings.enabled {
@@ -470,6 +527,8 @@ public final class AIConversionHook: Sendable {
   /// Waits for the AI conversion of the segments Mozc just made and merges it into them.
   func augmentConversion(_ request: ConversionRequest, _ segments: Segments, _ converter: any ConverterInterface) {
     let settings = self.settings
+    // after the AI result is merged (it may change the segments), also where there is none
+    defer { addShownSuggestions(request, segments, settings) }
     guard settings.enabled, request.requestType() == .conversion, segments.conversionSegmentsSize > 0,
       augmenter.isReady
     else {
@@ -537,6 +596,50 @@ public final class AIConversionHook: Sendable {
     }
   }
 
+  /// `suggestions_in_conversion`: the suggestions that were on screen for this composition follow the first
+  /// candidate of its conversion, in the order shown (candidates the conversion has anyway move there; the first
+  /// candidate stays what the conversion key gives). Only for a conversion of one segment: a suggestion stands for
+  /// the whole composition. A suggestion that completes the composition keeps its own reading (うめばやし for うめ),
+  /// which is what Mozc learns when it is committed.
+  private func addShownSuggestions(_ request: ConversionRequest, _ segments: Segments, _ settings: AIConversionSettings) {
+    guard settings.enabled, settings.suggestionsInConversion, request.requestType() == .conversion,
+      segments.conversionSegmentsSize == 1
+    else { return }
+    let segment = segments.mutableConversionSegment(0)
+    guard segment.candidatesSize > 0,
+      let shown = state.withLock({ s in s.sessions[s.activeSession]?.suggestions }), shown.key == segment.key
+    else { return }
+    let top = segment.candidate(0).value
+    var position = 1
+    var placed: Set<String> = [top]
+    for row in shown.rows where placed.insert(row.value).inserted {
+      if let index = (1..<segment.candidatesSize).first(where: { segment.candidate($0).value == row.value }) {
+        if index != position { segment.moveCandidate(index, position) }
+      } else {
+        let candidate = row.candidate
+        AIConversionMerger.unmarkAI(candidate)
+        segment.insertCandidate(position, candidate)
+      }
+      position += 1
+    }
+  }
+
+  /// Remembers the suggestion window of the composition for the conversion key (`addShownSuggestions`).
+  private func noteShownSuggestions(_ request: ConversionRequest, _ segments: Segments) {
+    let type = request.requestType()
+    guard type == .suggestion || type == .prediction else { return }
+    var shown: ShownSuggestions?
+    if segments.conversionSegmentsSize == 1 {
+      let segment = segments.conversionSegment(0)
+      // not a candidate for a part of the composition (the rest would stay as a new composition)
+      let rows = (0..<min(segment.candidatesSize, Self.maxSuggestionsInConversion)).map { segment.candidate($0) }
+        .filter { $0.attributes & Attribute.partiallyKeyConsumed == 0 }.map(ShownSuggestions.Row.init)
+      shown = ShownSuggestions(key: request.composer().getQueryForConversion(), rows: rows)
+    }
+    let value = shown
+    state.withLock { $0.sessions[$0.activeSession]?.suggestions = value }
+  }
+
   /// The left context of a conversion: the session's (surrounding text + committed text), else Mozc's history.
   func conversionContext(_ segments: Segments) -> String {
     let context = self.context()
@@ -582,6 +685,8 @@ public final class AIConversionHook: Sendable {
     let type = request.requestType()
     // Suggestions from the user history: AI candidates committed by earlier versions were learned with the mark.
     AIConversionMerger.unmarkAI(segments)
+    // what is shown in the end, wherever this function returns
+    defer { noteShownSuggestions(request, segments) }
     guard type == .suggestion || type == .prediction, segments.conversionSegmentsSize == 1, augmenter.isReady
     else {
       return
@@ -961,7 +1066,11 @@ public final class AIConversionHook: Sendable {
       let segment = segments.conversionSegment(i)
       if segment.candidatesSize > 0 {
         let candidate = segment.candidate(0)
-        committed[segment.key] = candidate.value
+        // A suggestion that completes the composition (`suggestions_in_conversion`) replaces no AI text: the
+        // reading is another one.
+        if !(candidate.key != segment.key && candidate.key.hasPrefix(segment.key)) {
+          committed[segment.key] = candidate.value
+        }
         // a prediction's key is its whole reading (longer than the segment's when it completes the composition)
         pieces.append(
           AIConversionMerger.Piece(key: candidate.key.isEmpty ? segment.key : candidate.key, value: candidate.value))

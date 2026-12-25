@@ -42,6 +42,11 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
   /// Learning from corrections (not in Mozc; `AIChoiceMemory`): a conversion the user commits with another text
   /// than the one shown is remembered and weighs on the AI conversion from then on. On by default.
   public var learnChoices: Bool
+  /// Not in Mozc: the conversion key keeps the suggestions that were on screen. They follow the conversion's
+  /// first candidate, before its other candidates (only for a conversion of one segment). In Mozc the conversion
+  /// key gives the candidates with the reading typed, and the suggestions (which complete it) are reached with
+  /// TAB only. On by default; no UI.
+  public var suggestionsInConversion: Bool
   /// The words learned from corrections are also given to the model as hints in its prompt (no UI).
   public var choiceHints: Bool
   /// The words learned from corrections are scored by the model against the AI's top (no UI; off: only the hints).
@@ -82,7 +87,8 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     dictionaryProposalWeight: Double = AIConversionSettings.defaultDictionaryProposalWeight, debugLog: Bool = false,
     liveConversion: Bool = false, learnChoices: Bool = true, choiceHints: Bool = false, choiceScores: Bool = true,
     liveCommitWaitMilliseconds: Int = AIConversionSettings.defaultLiveCommitWaitMilliseconds,
-    refineDelayMilliseconds: Int = AIConversionSettings.defaultRefineDelayMilliseconds
+    refineDelayMilliseconds: Int = AIConversionSettings.defaultRefineDelayMilliseconds,
+    suggestionsInConversion: Bool = true
   ) {
     self.enabled = enabled
     self.timeoutMilliseconds = timeoutMilliseconds
@@ -95,6 +101,7 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     self.debugLog = debugLog
     self.liveConversion = liveConversion
     self.learnChoices = learnChoices
+    self.suggestionsInConversion = suggestionsInConversion
     self.choiceHints = choiceHints
     self.choiceScores = choiceScores
     self.liveCommitWaitMilliseconds = liveCommitWaitMilliseconds
@@ -113,6 +120,7 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     case debugLog = "debug_log"
     case liveConversion = "live_conversion"
     case learnChoices = "learn_choices"
+    case suggestionsInConversion = "suggestions_in_conversion"
     case choiceHints = "choice_hints"
     case choiceScores = "choice_scores"
     case liveCommitWaitMilliseconds = "live_commit_wait_ms"
@@ -142,6 +150,8 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     debugLog = try c.decodeIfPresent(Bool.self, forKey: .debugLog) ?? debugLog
     liveConversion = try c.decodeIfPresent(Bool.self, forKey: .liveConversion) ?? liveConversion
     learnChoices = try c.decodeIfPresent(Bool.self, forKey: .learnChoices) ?? learnChoices
+    suggestionsInConversion =
+      try c.decodeIfPresent(Bool.self, forKey: .suggestionsInConversion) ?? suggestionsInConversion
     choiceHints = try c.decodeIfPresent(Bool.self, forKey: .choiceHints) ?? choiceHints
     choiceScores = try c.decodeIfPresent(Bool.self, forKey: .choiceScores) ?? choiceScores
     liveCommitWaitMilliseconds =
