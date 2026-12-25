@@ -364,6 +364,67 @@ public final class AIDictionaryScorer: Sendable {
     }
   }
 
+  // MARK: - Lattice access (AITypoCorrector)
+
+  /// The dictionary words for a prefix of a reading without their text: what a search for the cheapest path needs.
+  struct LatticeWord {
+    let keyLength: Int
+    let lid: UInt16
+    let rid: UInt16
+    let cost: Int
+  }
+
+  /// The words whose reading is a prefix of `key`, the cheapest of each (length, left id, right id).
+  func latticeWords(_ key: String) -> [LatticeWord] {
+    var best: [UInt64: Int] = [:]
+    for w in lookupPrefix(key) where w.keyLength > 0 {
+      let k = UInt64(w.keyLength) << 32 | UInt64(w.lid) << 16 | UInt64(w.rid)
+      if let old = best[k], old <= w.cost { continue }
+      best[k] = w.cost
+    }
+    return best.map {
+      LatticeWord(
+        keyLength: Int($0.key >> 32), lid: UInt16(truncatingIfNeeded: $0.key >> 16),
+        rid: UInt16(truncatingIfNeeded: $0.key), cost: $0.value)
+    }
+  }
+
+  func transitionCost(_ rid: UInt16, _ lid: UInt16) -> Int {
+    connector.getTransitionCost(rid, lid)
+  }
+
+  /// Whether a word's reading begins with `prefix` and goes on.
+  func hasLongerKey(_ prefix: String) -> Bool {
+    let finder = LongerKeyFinder(length: prefix.count)
+    systemDictionary.lookupPredictive(prefix, callback: finder)
+    if finder.found { return true }
+    for dictionary in [userDictionary, learnedWords].compactMap({ $0 }) {
+      dictionary.lookupPredictive(prefix, callback: finder)
+      if finder.found { return true }
+    }
+    return false
+  }
+
+  private final class LongerKeyFinder: DictionaryCallback {
+    let length: Int
+    var found = false
+    init(length: Int) { self.length = length }
+    func onKey(_ key: String) -> DictionaryCallbackResult {
+      if key.count > length {
+        found = true
+        return .traverseDone
+      }
+      return .traverseNextKey
+    }
+    func onActualKey(_ key: String, _ actualKey: String, _ numExpanded: Int) -> DictionaryCallbackResult {
+      .traverseNextKey
+    }
+    func onToken(_ key: String, _ expandedKey: String, _ token: Token) -> DictionaryCallbackResult {
+      .traverseNextKey
+    }
+    func isKanaModifierInsensitiveConversion() -> Bool { false }
+  }
+
   private struct Word {
     let keyLength: Int
     let value: [Character]

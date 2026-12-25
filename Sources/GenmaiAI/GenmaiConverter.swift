@@ -108,6 +108,15 @@ public actor GenmaiConverter {
     }
   }
 
+  /// How well `text` stands as what the user meant by `reading` (one chunk) after `context`: the model's score of
+  /// `text` as the conversion of `reading` plus its score as a text that follows `context`, weighed as `rerank`
+  /// weighs it. It compares the conversions of different readings (a reading with a typing error converts to a
+  /// text that is no language: 行きまう, 作てから); nil if the text does not fit.
+  public func rating(_ text: String, reading: String, context: String = "") throws -> Double? {
+    guard let score = try score([text], reading: reading, context: context).first ?? nil else { return nil }
+    return try rerank([GenmaiCandidate(text: text, score: score)], context: context).first?.score
+  }
+
   /// Beam across one chunk (see `GenmaiCoreMLModel.extend`).
   public func extend(_ hyps: [GenmaiCandidate], part: String, context: String = "", options: GenmaiOptions = .init())
     throws -> [GenmaiCandidate]

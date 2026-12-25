@@ -146,6 +146,98 @@ public final class AIReadingChecker: Sendable {
     return reach[n * width + m]
   }
 
+  // MARK: - Typing errors
+
+  /// The least number of characters of `reading` (folded) that have to be changed, removed or added for `text` to
+  /// read as it: what a typing error leaves between the reading typed and the text meant (しりょ for 資料: 1).
+  /// 0: `isReadable`. nil: more than `limit`. The same steps as `isReadable`; a step's reading may differ from the
+  /// part of the reading it consumes (the edit distance is its cost), and reading left over at the end costs its
+  /// length. Wildcards and the linking kana cost nothing, as there.
+  public func mismatch(_ text: String, reading: String, limit: Int) -> Int? {
+    let r = Self.fold(reading)
+    let t = Array(text)
+    let n = t.count
+    let m = r.count
+    let width = m + 1
+    let far = limit + 1
+    var cost = [Int](repeating: far, count: (n + 1) * width)
+    cost[0] = 0
+
+    for p in 0..<n {
+      // e. one linking kana between two kanji
+      if p > 0, Self.isKanji(t[p - 1]), Self.isKanji(t[p]) {
+        for j in stride(from: m - 1, through: 0, by: -1)
+        where cost[p * width + j] < cost[p * width + j + 1] && Self.linkingKana.contains(r[j]) {
+          cost[p * width + j + 1] = cost[p * width + j]
+        }
+      }
+      let states = (0...m).filter { cost[p * width + $0] <= limit }
+      guard !states.isEmpty else { continue }
+      var steps: [(length: Int, reading: [Unicode.Scalar])] = []
+      let c = t[p]
+      let kanji = Self.isKanji(c)
+      if !kanji {
+        steps.append((1, Self.fold(String(c))))
+      }
+      var words: [(length: Int, reading: [Unicode.Scalar])] = []
+      if !Self.isHiragana(c) || t[(p + 1)..<min(n, p + 3)].contains(where: Self.isKanji) {
+        words = dictionaryWords(String(t[p..<min(n, p + Self.maxWordLength)]))
+        steps += words
+      }
+      for (length, s) in steps {
+        let target = (p + length) * width
+        for j in states {
+          let base = cost[p * width + j]
+          // edit distance of the step's reading s to r[j ..< j + b] for every b within the budget
+          let span = min(m - j, s.count + limit - base)
+          var row = Array(0...span)
+          for a in 0..<s.count {
+            var next = [Int](repeating: far, count: span + 1)
+            next[0] = a + 1
+            if span > 0 {
+              for b in 1...span {
+                next[b] = min(row[b] + 1, next[b - 1] + 1, row[b - 1] + (s[a] == r[j + b - 1] ? 0 : 1))
+              }
+            }
+            row = next
+          }
+          for b in 0...span where base + row[b] < cost[target + j + b] {
+            cost[target + j + b] = base + row[b]
+          }
+        }
+      }
+      // d. wildcards
+      var spans: [Int] = []
+      if Self.isWildcardCharacter(c) {
+        var q = p + 1
+        while q < n,
+          Self.isWildcardCharacter(t[q])
+            || (Self.wildcardJoiners.contains(t[q]) && q + 1 < n && Self.isWildcardCharacter(t[q + 1]))
+        {
+          q += 1
+        }
+        spans = Array((p + 1)...q)
+        if q < n, Self.isKanji(t[q]) { spans.append(q + 1) }
+      } else if kanji, !words.contains(where: { $0.length == 1 }) {
+        spans = [p + 1]
+      }
+      for q in spans {
+        let maxLength = Self.wildcardPerCharacter * (q - p) + Self.wildcardBase
+        for j in states {
+          let base = cost[p * width + j]
+          for k in 1...maxLength where j + k <= m && base < cost[q * width + j + k] {
+            cost[q * width + j + k] = base
+          }
+        }
+      }
+    }
+    var best = far
+    for j in 0...m where cost[n * width + j] <= limit {
+      best = min(best, cost[n * width + j] + (m - j))
+    }
+    return best <= limit ? best : nil
+  }
+
   /// Words of the system dictionary that are prefixes of `query`: (length in characters, folded reading).
   private func dictionaryWords(_ query: String) -> [(length: Int, reading: [Unicode.Scalar])] {
     let collector = WordCollector(query)

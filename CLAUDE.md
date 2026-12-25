@@ -253,6 +253,52 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   candidate stays what the conversion key gives. A suggestion that completes the composition keeps its own
   reading: Mozc learns it with that reading, and it does not count as a replacement of the AI text
   (`willFinishConversion`) or as a correction (`learnChoices`).
+- **Typing errors (setting `typo_correction`, default on, no UI; not in Mozc — Mozc's own typing correction needs
+  a supplemental model that is not open):** a composition with one mistyped key (つｋって, しりょをつくる, いきまう。)
+  is converted as the reading the user most likely meant, in the first row of the suggestion window and in the
+  live conversion. The conversion key converts what was typed.
+  - *The dictionary's say (`AITypoCorrector`):* the reading is turned back into keys with the romaji table
+    (`AIRomajiTable`, the other spellings of a kana — si / shi — are tried too), every reading one key away is made
+    (a key removed, a key added, the key next to it, two keys swapped; a reading with a letter left over only if
+    the reading typed has more of them) and priced with the cheapest path through Mozc's lattice
+    (`AIDictionaryScorer`'s words and connection costs, the user's words included). The lattice of the reading
+    typed is searched once (costs to and from every position); a candidate costs only the words that touch the kana
+    that changed (`Search.cost(of:)`, exact; a word that starts before the change is looked up only where a word
+    can go on, `hasLongerKey`). `gain` = cost typed − cost candidate. Readings up to 40 kana.
+  - *The model's say (`GenmaiAugmenter`, in the exact conversion after the typing pause, beside it):* the best
+    candidate with gain ≥ 4000 (and the next one within 2000 of it) is converted, and it is taken if
+    gain / 500 + `rating`(its conversion) − `rating`(the conversion of the reading typed) ≥ 16.
+    `GenmaiConverter.rating` is the conversion score plus the model's score of the text as language, as `rerank`
+    weighs it; the language score is what tells an error (median +10.6 for a right correction; the conversion score
+    alone +0.8, and with it alone the same thresholds correct 174 instead of 245 of 400).
+  - *Only after an error that is followed by at least one kana (`minTail` 1):* the end of a composition being typed
+    is an unfinished word, which a "correction" would complete (おんがくをうつく → おんがくをつく). So an error in the
+    last kana is corrected when the next kana is typed, and not at all if Enter follows it. Letters still being
+    typed at the end are not part of the reading.
+  - *A correction taken holds (`GenmaiAugmenter.State.corrections`):* a composition that begins with the kana typed
+    up to the error is converted as the corrected beginning and what follows, in the fast conversion too, so the
+    text does not go back to the conversion of the error at each keystroke; the next error is searched after it.
+    It ends when the user deletes into it. `readyResult` stays the conversion of the reading typed;
+    `correction(reading:context:maxResults:)` gives the other one.
+  - *In the hook:* `suggestCorrection` converts the corrected reading with Mozc, merges the AI result as usual and
+    promotes the text (marked no-learning: Mozc would learn it with the reading of the error); nothing is learned
+    from committing it (`shown` is cleared). ESC shows the kana as typed, like any live conversion.
+  - *Measured (`genmai-cli typo-eval`, sets made by `Tools/make_typos.py`: one error per reading, 30% a key
+    missing, 30% the key next to it, 20% swapped, 20% doubled; thresholds chosen on these sets):* 400 readings
+    with an error (Wikipedia fragments, 14 kana on average): the reading meant is the dictionary's first candidate
+    for 312 and among the first three for 352; with the rule above 245 are corrected to the reading meant, 32 to
+    another reading, and none of 1000 readings typed correctly (400 fragments, AJIMEE 200, HardBench 400) or of
+    their 2113 beginnings (every length from 3 kana, 150 items of two sets) is changed. Without `minTail` 69 of the
+    2113 beginnings were changed at the threshold 12. The model's own first text reads as the reading meant for
+    only 28 of the 400 (that was the first idea: offer what the reading check drops).
+  - *Typed in real time (`genmai-cli live-eval`, 120 ms per kana, Enter right after the last kana, the first 100
+    items of each set):* readings with an error: 53 right (2 of 100 without the correction; the fragments are
+    short, so many errors are in the last kana, and a letter left at the end is not part of the reading), Enter
+    waits median 260 / p90 367 ms. Readings typed correctly: the same 100 texts with and without the correction (89
+    right), Enter waits median 148 / p90 233 ms (131 / 236 without; the search takes 8 + 26 ms for 14 kana and
+    37 + 100 ms for 35, `typo-eval --profile`). `live-eval --no-typo-correction` turns it off.
+  - *Not done:* an error in the last kana before Enter; two errors next to each other; kana input; AJIMEE and
+    HardBench typed in real time with the correction on (only the search and the rule were run on them).
 - **Reading check (`AIReadingChecker`):** before merging (conversion and suggestion), AI candidates that cannot be
   read as the conversion key are dropped; the order is kept and if none passes the first stays. Lenient by design
   (one possible reading suffices; an exact reverse-conversion check lost correct answers): both sides are folded
@@ -356,10 +402,10 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
 - **Settings:** `<profile>/ai_conversion.json` (`AIConversionSettings`: `enabled`, `timeout_ms`, `candidates`,
   `model_directory`, `reading_check`, `dictionary_weight`, `dictionary_proposal_weight`, `debug_log`,
   `live_conversion`, `learn_choices`, `choice_hints`, `choice_scores`, `live_commit_wait_ms`, `refine_delay_ms`,
-  `suggestions_in_conversion`),
+  `suggestions_in_conversion`, `typo_correction`),
   edited in the settings tab "AI" and re-read on the reload notification. `model_directory`, `reading_check`, the
   dictionary weights, `debug_log`, `choice_hints`, `choice_scores`, `live_commit_wait_ms`, `refine_delay_ms` and
-  `suggestions_in_conversion` have
+  `suggestions_in_conversion` and `typo_correction` have
   no UI (development / diagnosis);
   the model folder is managed by the installer, so the AI tab shows only which model and release is installed.
 - **Debug log (opt-in):** `"debug_log": true` appends one line per AI event to `<profile>/ai_debug.log` (rotated at

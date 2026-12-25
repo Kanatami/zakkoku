@@ -306,6 +306,18 @@ public final class AIConversionHook: Sendable {
           $0.scorer = scorer
           $0.posMatcher = PosMatcher(dataManager.getPosMatcherData())
         }
+        if let scorer, let corrector = AITypoCorrector(scorer: scorer) {
+          // the setting is read at each search, so that a settings reload applies at once
+          self.augmenter.setTypoAdvice(
+            AITypoAdvice(corrections: { [weak self] reading, from in
+              guard let settings = self?.settings, settings.enabled, settings.typoCorrection else { return [] }
+              let found = corrector.corrections(
+                for: reading, minGain: AITypoCorrector.defaultMinGain, limit: AITypoCorrector.defaultCandidates,
+                from: from, minTail: AITypoCorrector.defaultMinTail)
+              // a second reading is worth the model's time only if the dictionary rates it about as well
+              return found.filter { $0.gain >= (found.first?.gain ?? 0) - AITypoCorrector.defaultGainSpread }
+            }))
+        }
         if let scorer {
           // the weight is read at each conversion, so that a settings reload applies at once
           self.augmenter.setDictionaryAdvice(
@@ -705,6 +717,14 @@ public final class AIConversionHook: Sendable {
       keepLastSuggestion(reading: reading, context: context, segments)
       return
     }
+    if settings.typoCorrection,
+      let correction = augmenter.correction(reading: reading, context: context, maxResults: settings.candidateCount),
+      suggestCorrection(
+        correction, reading: reading, context: context, request: request, segments: segments, converter: converter,
+        settings: settings)
+    {
+      return
+    }
     let (texts, dropped) = candidateTexts(raw, key: key, settings: settings)
     guard !texts.isEmpty else { return }
     var options = ConversionRequest.Options()
@@ -753,6 +773,51 @@ public final class AIConversionHook: Sendable {
           source: info?.exact == true ? .refine : .suggestion, reading: reading, context: context,
           latency: info?.latency, texts: texts, shown: shown, note: note))
     }
+  }
+
+  /// The composition `reading` has a typing error and the augmenter took it for `correction.reading`
+  /// (`AITypoCorrector`): the conversion of that reading (Mozc's with the AI result merged, like any other) is the
+  /// first suggestion and the live conversion. Committing it is no correction of an AI conversion (nothing is
+  /// learned about the reading typed). False if there is nothing to show.
+  private func suggestCorrection(
+    _ correction: AICorrection, reading: String, context: String, request: ConversionRequest, segments: Segments,
+    converter: any ConverterInterface, settings: AIConversionSettings
+  ) -> Bool {
+    let (texts, _) = candidateTexts(correction.texts, key: correction.reading, settings: settings)
+    guard !texts.isEmpty else { return false }
+    var options = ConversionRequest.Options()
+    options.enableUserHistoryForConversion = request.options().enableUserHistoryForConversion
+    options.requestType = .conversion
+    let conversionRequest = ConversionRequestBuilder().setConversionRequestView(request).setOptions(options)
+      .setKey(correction.reading).build()
+    let conversion = segments.copy()
+    conversion.clearConversionSegments()
+    guard converter.startConversion(conversionRequest, conversion), conversion.conversionSegmentsSize > 0 else {
+      return false
+    }
+    _ = AIConversionMerger.apply(
+      texts, to: conversion, request: conversionRequest, converter: converter,
+      maxCandidates: settings.candidateCount, rejected: rejectedRule(reading: correction.reading, settings),
+      keepsDictionaryWord: dictionaryWordRule(settings))
+    let shown = Self.topValue(conversion)
+    guard !shown.isEmpty, shown != reading else { return false }
+    state.withLock { s in
+      s.sessions[s.activeSession]?.lastSuggestion = Suggestion(reading: reading, text: shown)
+      s.sessions[s.activeSession]?.live = Suggestion(reading: reading, text: shown)
+      s.sessions[s.activeSession]?.shown = nil
+    }
+    let segment = segments.mutableConversionSegment(0)
+    AIConversionMerger.promote(shown, in: segment, to: 0)
+    // Mozc would learn the text with the reading typed (the error)
+    segment.mutableCandidate(0).attributes |= Attribute.reranked | Attribute.noLearning
+    if debugLog.isEnabled {
+      let info = augmenter.resultInfo(reading: reading, context: context)
+      debugLog.write(
+        AIConversionDebugLog.Event(
+          source: info?.exact == true ? .refine : .suggestion, reading: reading, context: context,
+          latency: info?.latency, texts: texts, shown: shown, note: "typing error, converted as \(correction.reading)"))
+    }
+    return true
   }
 
   /// Until the AI result for `reading` is ready (it arrives 30-60 ms after the keystroke, then the input
@@ -836,7 +901,8 @@ public final class AIConversionHook: Sendable {
     // conversion.
     if live?.reading != reading,
       let raw = augmenter.readyResult(reading: reading, context: context, maxResults: settings.candidateCount),
-      let top = candidateTexts(raw, key: reading, settings: settings).texts.first
+      let top = correctedTop(reading: reading, context: context, settings: settings)
+        ?? candidateTexts(raw, key: reading, settings: settings).texts.first
     {
       let own = Suggestion(reading: reading, text: top)
       state.withLock { $0.sessions[$0.activeSession]?.live = own }
@@ -852,6 +918,14 @@ public final class AIConversionHook: Sendable {
       }
     }
     return text
+  }
+
+  /// The AI's top for the reading the augmenter takes the user to have meant, if `reading` has a typing error.
+  private func correctedTop(reading: String, context: String, settings: AIConversionSettings) -> String? {
+    guard settings.typoCorrection,
+      let correction = augmenter.correction(reading: reading, context: context, maxResults: settings.candidateCount)
+    else { return nil }
+    return candidateTexts(correction.texts, key: correction.reading, settings: settings).texts.first
   }
 
   /// Whether the live conversion of the composition in `output` is the AI result of its whole reading (not the

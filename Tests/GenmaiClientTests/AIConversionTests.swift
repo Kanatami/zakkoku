@@ -28,6 +28,8 @@ final class FakeAugmenter: ConversionAugmenter, Sendable {
     var scores: [String: Double] = [:]
     /// Whether `invalidateDictionaryResults` drops the results (a real augmenter converts again).
     var dropsResults = false
+    /// The readings with a typing error and what they are taken for (`correction`).
+    var corrections: [String: AICorrection] = [:]
   }
   let lock = Mutex(State())
   let respond: @Sendable (String, String) async throws -> [String]
@@ -80,6 +82,12 @@ final class FakeAugmenter: ConversionAugmenter, Sendable {
     lock.withLock { $0.choiceAdvice = advice }
   }
   var hasChoiceAdvice: Bool { lock.withLock { $0.choiceAdvice != nil } }
+  func setCorrections(_ corrections: [String: AICorrection]) {
+    lock.withLock { $0.corrections = corrections }
+  }
+  func correction(reading: String, context: String, maxResults: Int) -> AICorrection? {
+    lock.withLock { $0.corrections[reading] }
+  }
   /// The model's scores of whole texts; from now on results are dropped when they are invalidated.
   func setScores(_ scores: [String: Double]) {
     lock.withLock {
@@ -1438,6 +1446,48 @@ struct AILiveConversionTests {
       let converted = try #require(await ai.space())
       #expect(SessionDriver.preedit(converted) == "橋を渡り始めた")
       #expect(hook.liveConversionText(for: converted) == nil)
+    }
+  }
+
+  /// A composition with a typing error shows the conversion of the reading the augmenter takes it for, also as
+  /// the first suggestion; the conversion key converts what was typed.
+  @Test func aTypingErrorIsShownCorrected() async throws {
+    try await withScopedProfile {
+      let fake = Self.ready(["はしをわたりはじえた": ["橋を渡り始えた"], "はしをわたりはじえたよ": ["橋を渡り始えたよ"]])
+      fake.setCorrections([
+        "はしをわたりはじえた": AICorrection(reading: "はしをわたりはじめた", texts: ["橋を渡り始めた"])
+      ])
+      let (ai, hook) = makeAI(fake)
+      let typed = try #require(ai.type("hashiwowatarihajieta"))
+      #expect(SessionDriver.preedit(typed) == "はしをわたりはじえた")
+      #expect(typed.candidateWindow.candidate.first?.value == "橋を渡り始めた")
+      #expect(hook.liveConversionText(for: typed) == "橋を渡り始めた")
+      // committing it is no correction of an AI conversion: nothing to compare a commit with
+      #expect(hook.shownConversion == nil)
+      // until the result of the next keystrokes is there, the corrected text stays
+      #expect(live(hook, ai.type("y")) == "橋を渡り始めたｙ")
+      // a reading without a correction is shown as it is converted
+      #expect(live(hook, ai.type("o")) == "橋を渡り始えたよ")
+      ai.special(.backspace)
+      let converted = try #require(await ai.space())
+      #expect(hook.liveConversionText(for: converted) == nil)
+      #expect(!SessionDriver.preedit(converted).contains("始めた"))
+    }
+  }
+
+  @Test func typoCorrectionCanBeTurnedOff() async throws {
+    try await withScopedProfile {
+      let fake = Self.ready(["はしをわたりはじえた": ["橋を渡り始えた"]])
+      fake.setCorrections([
+        "はしをわたりはじえた": AICorrection(reading: "はしをわたりはじめた", texts: ["橋を渡り始めた"])
+      ])
+      #expect(AIConversionSettings().typoCorrection)
+      let settings = AIConversionSettings(
+        enabled: true, timeoutMilliseconds: 1000, liveConversion: true, typoCorrection: false)
+      let hook = AIConversionHook(augmenter: fake, settings: settings, choices: AIChoiceMemory(storage: .memory))
+      let ai = SessionDriver(SessionHandlerBackend(aiHook: hook))
+      let typed = try #require(ai.type("hashiwowatarihajieta"))
+      #expect(hook.liveConversionText(for: typed) == "橋を渡り始えた")
     }
   }
 

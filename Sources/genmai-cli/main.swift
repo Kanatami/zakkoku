@@ -486,6 +486,9 @@ case "live-eval":
 case "import-history":
   await runImportHistory(args)
 
+case "typo-eval":
+  await runTypoEval(args)
+
 default:
   fail("unknown command \(command)")
 }

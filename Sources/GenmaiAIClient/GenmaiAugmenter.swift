@@ -12,9 +12,11 @@ import Synchronization
 
 public final class GenmaiAugmenter: ConversionAugmenter {
   /// Number of recent left contexts whose incremental state is kept.
-  static let maxIncrementalStates = 4
+  static let maxIncrementalStates = 6
   /// Number of recent speculative results kept (backspace, retyping).
   static let maxCachedResults = 8
+  /// Number of corrections of typing errors kept.
+  static let maxCorrections = 8
 
   struct State {
     var status: AIConversionStatus = .disabled
@@ -34,6 +36,20 @@ public final class GenmaiAugmenter: ConversionAugmenter {
     /// Finished speculative conversions, most recent last.
     var cache: [Cached] = []
     var lastSource: ConvertSource?
+    /// The readings the user may have meant when a key was mistyped (`AITypoAdvice`); nil: no correction.
+    var typo: AITypoAdvice?
+    /// The corrections taken, most recent last.
+    var corrections: [Taken] = []
+
+    /// The composition `reading` as it is converted with the corrections taken: the corrected reading and how many
+    /// of its kana are final (the corrected beginning; errors are searched after it).
+    func corrected(_ reading: String, _ context: String) -> (reading: String, fixed: Int)? {
+      guard
+        let taken = corrections.filter({ $0.context == context && reading.hasPrefix($0.typed) })
+          .max(by: { $0.typed.count < $1.typed.count })
+      else { return nil }
+      return (taken.corrected + reading.dropFirst(taken.typed.count), taken.corrected.count)
+    }
 
     mutating func cancelAll() {
       prepare?.task.cancel()
@@ -50,6 +66,16 @@ public final class GenmaiAugmenter: ConversionAugmenter {
     func entry(_ reading: String, _ context: String) -> Cached? {
       cache.last { $0.reading == reading && $0.context == context }
     }
+  }
+
+  /// A correction of a typing error: a composition after `context` that begins with `typed` is converted as
+  /// `corrected` followed by the rest. It holds while the composition grows (the text shown does not go back to
+  /// the conversion of the error at each keystroke, and a second error is found after the first) and ends when
+  /// the user deletes into `typed`.
+  struct Taken {
+    var context: String
+    var typed: String
+    var corrected: String
   }
 
   struct Preparation {
@@ -82,6 +108,11 @@ public final class GenmaiAugmenter: ConversionAugmenter {
     var latency: Duration
     /// The exact conversion (refine), not the draft-and-verify speculation.
     var exact: Bool
+    /// The reading meant and its conversions, if the reading has a typing error.
+    var correction: AICorrection?
+
+    /// What is shown first for the reading.
+    var top: String? { correction?.texts.first ?? texts.first }
   }
 
   /// Where the result of the last `convert` came from (diagnostics, evaluation).
@@ -244,13 +275,28 @@ public final class GenmaiAugmenter: ConversionAugmenter {
     previous?.cancel()
     let chunks = s.prepare?.task
     let generation = s.generation
-    let store: @Sendable ([String], Duration, Bool) -> Void = { [weak self] texts, latency, exact in
+    let store: @Sendable ([String], Duration, Bool, AICorrection?) -> Void = {
+      [weak self] texts, latency, exact, correction in
       self?.state.withLock { s in
         guard s.generation == generation else { return }
         s.cache.removeAll { $0.reading == reading && $0.context == context }
-        s.cache.append(Cached(reading: reading, context: context, texts: texts, latency: latency, exact: exact))
+        s.cache.append(
+          Cached(
+            reading: reading, context: context, texts: texts, latency: latency, exact: exact, correction: correction))
         if s.cache.count > GenmaiAugmenter.maxCachedResults {
           s.cache.removeFirst(s.cache.count - GenmaiAugmenter.maxCachedResults)
+        }
+      }
+    }
+    // typing errors: the corrections taken for the beginning of this composition, and the search for another
+    let typo = s.typo
+    let known = typo == nil ? nil : s.corrected(reading, context)
+    let take: @Sendable (String, String) -> Void = { [weak self] typed, corrected in
+      self?.state.withLock { s in
+        s.corrections.removeAll { $0.context == context && $0.typed == typed }
+        s.corrections.append(Taken(context: context, typed: typed, corrected: corrected))
+        if s.corrections.count > GenmaiAugmenter.maxCorrections {
+          s.corrections.removeFirst(s.corrections.count - GenmaiAugmenter.maxCorrections)
         }
       }
     }
@@ -266,7 +312,17 @@ public final class GenmaiAugmenter: ConversionAugmenter {
         let texts = try? await core.convert(
           reading: reading, context: context, maxResults: GenmaiAugmenter.speculationResults, draftBeams: draftBeams)
       else { return nil }
-      store(texts, ContinuousClock.now - start, false)
+      var correction: AICorrection?
+      if let known {
+        // the composition goes on after a corrected error: the corrected reading is what is shown
+        guard !Task.isCancelled,
+          let fixed = try? await core.convert(
+            reading: known.reading, context: context, maxResults: GenmaiAugmenter.speculationResults,
+            draftBeams: draftBeams, aside: true)
+        else { return nil }
+        correction = AICorrection(reading: known.reading, texts: fixed)
+      }
+      store(texts, ContinuousClock.now - start, false, correction)
       return texts
     }
     let refine = Task.detached {
@@ -274,11 +330,51 @@ public final class GenmaiAugmenter: ConversionAugmenter {
       // only once typing pauses (a keystroke cancels this)
       do { try await Task.sleep(for: refineDelay) } catch { return }
       let start = ContinuousClock.now
-      if let texts = try? await core.convert(
-        reading: reading, context: context, maxResults: GenmaiAugmenter.speculationResults)
-      {
-        store(texts, ContinuousClock.now - start, true)
+      // the dictionary's search for a typing error runs beside the model
+      let base = known?.reading ?? reading
+      async let found = GenmaiAugmenter.typingErrors(typo, base, from: known?.fixed ?? 0)
+      guard
+        let texts = try? await core.convert(
+          reading: reading, context: context, maxResults: GenmaiAugmenter.speculationResults)
+      else { return }
+      var correction: AICorrection?
+      var shown = texts
+      if let known {
+        guard
+          let fixed = try? await core.convert(
+            reading: known.reading, context: context, maxResults: GenmaiAugmenter.speculationResults, aside: true)
+        else { return }
+        correction = AICorrection(reading: known.reading, texts: fixed)
+        shown = fixed
       }
+      let candidates = await found
+      if let typo, !candidates.isEmpty, !Task.isCancelled, let top = shown.first,
+        let baseScore = try? await core.rating(top, reading: base, context: context)
+      {
+        // the model's say: its conversion of the reading meant against its conversion of the reading typed
+        var best: (total: Double, candidate: AITypoCorrector.Correction, texts: [String])?
+        for candidate in candidates {
+          guard
+            let fixed = try? await core.convert(
+              reading: candidate.reading, context: context, maxResults: GenmaiAugmenter.speculationResults,
+              aside: true),
+            let first = fixed.first,
+            let score = try? await core.rating(first, reading: candidate.reading, context: context)
+          else { continue }
+          let total = Double(candidate.gain) / AIDictionaryScorer.costPerNat + score - baseScore
+          if total >= typo.threshold, total > best?.total ?? -.infinity {
+            best = (total, candidate, fixed)
+          }
+        }
+        if let best, !Task.isCancelled {
+          correction = AICorrection(reading: best.candidate.reading, texts: best.texts)
+          // what was typed after the error is the same in both readings
+          let tail = best.candidate.tail
+          take(String(reading.dropLast(tail)), String(best.candidate.reading.dropLast(tail)))
+        }
+      }
+      guard !Task.isCancelled else { return }
+      store(texts, ContinuousClock.now - start, true, correction)
     }
     s.speculation = Speculation(reading: reading, context: context, task: task, refine: refine)
     return task
@@ -318,11 +414,11 @@ public final class GenmaiAugmenter: ConversionAugmenter {
       } else {
         work = sp.refine
       }
-      let previousTop = before?.texts.first
+      let previousTop = before?.top
       return Task.detached { [weak self] in
         await work.value
         guard let self else { return false }
-        let top = self.state.withLock { $0.cached(reading, context)?.first }
+        let top = self.state.withLock { $0.entry(reading, context)?.top }
         return top != nil && top != previousTop
       }
     }
@@ -342,6 +438,30 @@ public final class GenmaiAugmenter: ConversionAugmenter {
 
   public func setChoiceAdvice(_ advice: AIChoiceAdvice?) {
     updateDictionary { core in await core.setChoiceAdvice(advice) }
+  }
+
+  public func setTypoAdvice(_ advice: AITypoAdvice?) {
+    state.withLock { s in
+      s.typo = advice
+      s.corrections = []
+    }
+  }
+
+  public func correction(reading: String, context: String, maxResults: Int) -> AICorrection? {
+    state.withLock { s in
+      guard s.status == .ready, s.typo != nil, var correction = s.entry(reading, context)?.correction else {
+        return nil
+      }
+      correction.texts = Array(correction.texts.prefix(maxResults))
+      return correction
+    }
+  }
+
+  /// The search of `AITypoAdvice` as a child task (cancelled with the conversion it belongs to).
+  private static func typingErrors(_ advice: AITypoAdvice?, _ reading: String, from: Int) async
+    -> [AITypoCorrector.Correction]
+  {
+    advice?.corrections(reading, from) ?? []
   }
 
   public func scores(_ texts: [String], reading: String, context: String) async -> [Double?] {
@@ -434,17 +554,20 @@ public final class GenmaiAugmenter: ConversionAugmenter {
       incrementals = []
     }
 
-    private func incremental(_ context: String) throws -> GenmaiIncrementalConverter {
+    /// `aside`: for readings other than the composition's (the correction of typing errors), so that the chunks
+    /// converted for the composition stay.
+    private func incremental(_ context: String, aside: Bool = false) throws -> GenmaiIncrementalConverter {
       guard let converter else {
         throw CancellationError()
       }
-      if let i = incrementals.firstIndex(where: { $0.context == context }) {
+      let key = aside ? context + "\u{0}" : context
+      if let i = incrementals.firstIndex(where: { $0.context == key }) {
         let entry = incrementals.remove(at: i)
         incrementals.append(entry)
         return entry.converter
       }
       let created = GenmaiIncrementalConverter(converter: converter, context: context, options: options)
-      incrementals.append((context, created))
+      incrementals.append((key, created))
       if incrementals.count > GenmaiAugmenter.maxIncrementalStates {
         incrementals.removeFirst()
       }
@@ -455,14 +578,16 @@ public final class GenmaiAugmenter: ConversionAugmenter {
       try await incremental(context).update(reading)
     }
 
-    func convert(reading: String, context: String, maxResults: Int, draftBeams: Int? = nil) async throws -> [String] {
+    func convert(
+      reading: String, context: String, maxResults: Int, draftBeams: Int? = nil, aside: Bool = false
+    ) async throws -> [String] {
       let lastGroup = draftBeams.map { width in
         var fast = options
         fast.draft = true
         fast.beams = width
         return fast
       }
-      let candidates = try await incremental(context).convert(reading, lastGroup: lastGroup)
+      let candidates = try await incremental(context, aside: aside).convert(reading, lastGroup: lastGroup)
       var seen = Set<String>()
       let unique = candidates.filter { !$0.text.isEmpty && seen.insert($0.text).inserted }
       var texts = unique.map(\.text)
@@ -485,6 +610,10 @@ public final class GenmaiAugmenter: ConversionAugmenter {
     func score(_ texts: [String], reading: String, context: String) async throws -> [Double?] {
       guard let converter else { return texts.map { _ in nil } }
       return try await converter.score(texts, reading: reading, context: context)
+    }
+
+    func rating(_ text: String, reading: String, context: String) async throws -> Double? {
+      try await converter?.rating(text, reading: reading, context: context)
     }
 
     private var choices: AIChoiceAdvice?

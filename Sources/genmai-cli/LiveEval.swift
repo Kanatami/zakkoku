@@ -240,6 +240,7 @@ func runLiveEval(_ arguments: [String]) async {
   var settings = AIConversionSettings(enabled: true, liveConversion: true, learnChoices: false)
   if let refineDelay { settings.refineDelayMilliseconds = refineDelay }
   if let draftBeams { settings.draftBeams = draftBeams }
+  if flag("--no-typo-correction") { settings.typoCorrection = false }
   if let model {
     settings.modelDirectory = model
   } else if let e = ProcessInfo.processInfo.environment["GENMAI_MODEL_DIR"] {

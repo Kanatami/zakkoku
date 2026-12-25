@@ -60,6 +60,46 @@ public protocol ConversionAugmenter: AnyObject, Sendable {
   /// compare the texts with each other; nil for a text that cannot be scored (the model is not loaded, the reading
   /// and the text are too long for one sequence).
   func scores(_ texts: [String], reading: String, context: String) async -> [Double?]
+
+  /// The readings the user may have meant when a key was mistyped; nil: no correction (`AIConversionHook` sets one
+  /// built on `AITypoCorrector`).
+  func setTypoAdvice(_ advice: AITypoAdvice?)
+
+  /// With the ready result for `reading` after `context`: the reading the augmenter takes the user to have meant and
+  /// its conversions, if it is not `reading`. `readyResult` stays the conversion of the reading typed.
+  func correction(reading: String, context: String, maxResults: Int) -> AICorrection?
+}
+
+/// A composition with a mistyped key as the user meant it.
+public struct AICorrection: Equatable, Sendable {
+  /// The reading meant.
+  public var reading: String
+  /// Its conversions, best first.
+  public var texts: [String]
+
+  public init(reading: String, texts: [String]) {
+    self.reading = reading
+    self.texts = texts
+  }
+}
+
+/// What the augmenter needs to correct typing errors.
+public struct AITypoAdvice: Sendable {
+  /// The readings one key away from a reading that the dictionary rates much better, the best first, among those
+  /// that differ from it at the kana `from` or later. Called off the main actor; honors task cancellation.
+  public var corrections: @Sendable (_ reading: String, _ from: Int) -> [AITypoCorrector.Correction]
+  /// A correction is taken if the dictionary and the model together rate it this much better than the reading
+  /// typed: gain / 500 + (the model's score of its conversion − the model's score of the conversion of the
+  /// reading typed), in nats.
+  public var threshold: Double
+
+  public init(
+    corrections: @escaping @Sendable (_ reading: String, _ from: Int) -> [AITypoCorrector.Correction],
+    threshold: Double = AITypoCorrector.defaultThreshold
+  ) {
+    self.corrections = corrections
+    self.threshold = threshold
+  }
 }
 
 /// What the dictionary adds to an AI result.
@@ -111,6 +151,8 @@ public struct AIResultInfo: Equatable, Sendable {
 extension ConversionAugmenter {
   public func invalidateDictionaryResults() {}
   public func setChoiceAdvice(_ advice: AIChoiceAdvice?) {}
+  public func setTypoAdvice(_ advice: AITypoAdvice?) {}
+  public func correction(reading: String, context: String, maxResults: Int) -> AICorrection? { nil }
   public func scores(_ texts: [String], reading: String, context: String) async -> [Double?] {
     texts.map { _ in nil }
   }
