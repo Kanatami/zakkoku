@@ -54,6 +54,18 @@ import Testing
     #expect(mode as? Int == 0o600)
   }
 
+  /// Romaji that becomes kana is no correction; a letter the user deletes is one.
+  @Test func romajiBecomingKanaIsNoCorrection() throws {
+    let folder = Self.folder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let log = TypingLog(isEnabled: { true }, directory: { folder })
+    for kana in ["ｋ", "か", "かｎ", "かんｊ", "かんじ", "かんじｋ", "かんじ"] {
+      log.compose(kana: kana, shown: kana, live: false, cursor: kana.count)
+    }
+    log.flush()
+    #expect(try Self.events(folder).map { $0["removed"] as? String } == [nil, nil, nil, nil, nil, nil, "ｋ"])
+  }
+
   @Test func nothingIsWrittenWhenOff() {
     let folder = Self.folder()
     let log = TypingLog(isEnabled: { false }, directory: { folder })

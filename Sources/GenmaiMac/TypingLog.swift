@@ -73,7 +73,9 @@ public final class TypingLog {
     guard newKana != kana || newShown != shown else { return }
     var fields: [String: Any] = ["kana": newKana, "shown": newShown, "live": live, "cursor": cursor]
     let change = Self.change(from: kana, to: newKana)
-    if !change.removed.isEmpty {
+    // romaji that became kana (ｎ → ん, ｋ → か) is typing, not a correction
+    let isRomaji = change.removed.unicodeScalars.allSatisfy(Self.isRomajiLetter)
+    if !change.removed.isEmpty, !isRomaji || change.added.isEmpty {
       fields["removed"] = change.removed
       fields["at"] = change.at
       fields["shown_before"] = shown
@@ -100,6 +102,14 @@ public final class TypingLog {
   }
 
   func focus(_ app: String, active: Bool) { write(active ? "activate" : "deactivate", ["app": app]) }
+
+  /// A letter of the preedit, in full width by default.
+  static func isRomajiLetter(_ s: Unicode.Scalar) -> Bool {
+    switch s.value {
+    case 0x41...0x5A, 0x61...0x7A, 0xFF21...0xFF3A, 0xFF41...0xFF5A: true
+    default: false
+    }
+  }
 
   /// The part of `old` that is not in `new` and what is there instead (the longest common beginning, then end).
   static func change(from old: String, to new: String) -> (at: Int, removed: String, added: String) {
