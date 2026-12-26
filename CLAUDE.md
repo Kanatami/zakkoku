@@ -4,7 +4,8 @@ genmai is a Japanese input method for macOS and iOS: a conversion engine ported 
 (https://github.com/google/mozc, 3.35.6354) plus optional on-device AI conversion with the genmai language model
 (Core ML). Runtime, UI and data generation are all Swift; the C++ Mozc in `Vendor/mozc` is only the source of the
 dictionary data and the reference ("oracle") for parity tests. User-facing overview: `README.md`. Per-file
-porting state: `PORTING_STATUS.md`.
+porting state: `PORTING_STATUS.md`. Handover notes of this modified version (rules, where the user's data is, how to
+take over the history of another input method; in Japanese): `AGENTS.md`.
 
 Code, comments and docs are in English.
 
@@ -360,7 +361,14 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   stores no reading of the first word: without an entry with its text there is no connection), added as the
   oldest one and only while the entry has fewer than 6. GenmaiIME must not be running (it writes the history it
   has in memory; macOS starts it again with the next key). Not taken over: Mozc's `segment.db` / `boundary.db`,
-  and nothing goes to `AIChoiceMemory`.
+  and nothing goes to `AIChoiceMemory`. Registered words: `Tools/export_macos_words.py` (macOS's
+  `TextReplacements.db`; the defaults key `NSUserDictionaryReplacementItems` can lack most of them) and `genmai-cli
+  import-words` (any text format of the dictionary tool, words already registered are left out). The part of
+  speech matters because user dictionary words win over the AI. 15 words registered in macOS (abbreviations with
+  1-5 kana, names) and 548 sentences, most with one of these readings in them: all as 名詞 473 → 425 right; with
+  短縮よみ but for readings of four kana or more that are a real reading of the text, no sentence changed. Readings
+  of one kana are not exported: as 短縮よみ live conversion turns a particle typed alone into the word, and a
+  サジェストのみ word was shown nowhere for readings of one or two kana. The step by step procedure is in `AGENTS.md`.
 - **Learning from corrections (`AIChoiceMemory`, setting `learn_choices`, default on; not in Mozc):** Mozc learns
   the candidate the user chose, but the AI text goes above Mozc's learned top, and a corrected word came back in
   the next sentence. A commit is compared with the conversion the composition showed (after the conversion key or

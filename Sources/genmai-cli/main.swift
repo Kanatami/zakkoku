@@ -499,6 +499,9 @@ case "live-eval":
 case "import-history":
   await runImportHistory(args)
 
+case "import-words":
+  runImportWords(args)
+
 case "typo-eval":
   await runTypoEval(args)
 

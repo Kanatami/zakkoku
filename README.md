@@ -15,7 +15,7 @@ macOS 用の日本語入力 [Genmai](https://github.com/subdiox/genmai-ime) 1.3.
 | 選び直しの学習 | 選び直した変換を覚え、次から優先します |
 | スペースで予測候補を選択 | 変換候補の2番目以降に、直前まで出ていた予測候補を並べます |
 | ローマ字の打ち直し | 英字入力のまま打ったローマ字を、日本語に変換し直します |
-| 履歴の取り込み | Google 日本語入力と macOS 標準の日本語入力が覚えた語を取り込みます |
+| 履歴と単語の取り込み | Google 日本語入力と macOS 標準の日本語入力が覚えた語と、macOS に登録した単語を取り込みます |
 | 入力の記録 | 打ったキー、消した字、確定した文を Mac の中に保存します |
 
 ## 使い方
@@ -85,20 +85,15 @@ Apple シリコンの Mac と Xcode 26 以降が必要です。元の Genmai は
 | `typo_delay_ms` | `50` | 打鍵が止まってから打ち間違いを探し始めるまでの時間 |
 | `live_commit_wait_ms` | `600` | Return を押したときに変換結果を待つ時間の上限 |
 
-## 履歴の取り込み
+## 履歴と単語の取り込み
 
-Genmai を止めてから取り込みます。繰り返しても重複しません。`--dry-run` を付けると、書き込まずに件数だけを表示します。
+次の内容を Genmai に足せます。Genmai にある内容は変えず、繰り返しても重複しません。
 
-```sh
-swift build -c release --product genmai-cli
-Tools/export_apple_ime_learning.py > /tmp/apple-words.tsv
-pkill -x GenmaiIME
-.build/release/genmai-cli import-history \
-  --mozc-profile "$HOME/Library/Application Support/Google/JapaneseInput" \
-  --tsv /tmp/apple-words.tsv
-rm /tmp/apple-words.tsv
-open -g ~/Library/Input\ Methods/Genmai.app
-```
+- Google 日本語入力の予測変換の履歴
+- macOS 標準の日本語入力が覚えた語句、人名、選んだ変換、2語のつながり
+- macOS に登録した単語（ユーザ辞書）
+
+手順、確認のしかた、戻し方は [AGENTS.md](AGENTS.md#履歴と単語の取り込み) にあります。AI に作業を頼むときも、このファイルを読ませてください。
 
 ## 入力の記録
 
