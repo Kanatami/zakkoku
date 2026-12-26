@@ -299,9 +299,10 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
     correction; the fragments are short, so many errors are in the last kana, and a letter left at the end is not
     part of the reading), Enter waits median 226 / p90 338 ms (126 / 164 without). Readings typed correctly: 88
     right with and without the correction, Enter waits median 163 / p90 209 ms (92 / 135 without: the pause
-    `typo_delay_ms` and the search). `--no-typo-correction` switches it off.
-  - *Not done:* an error in the last kana before Enter; two errors next to each other; kana input; AJIMEE and
-    HardBench typed in real time with the correction on (only the search and the rule were run on them).
+    `typo_delay_ms` and the search, 8 + 26 ms for 14 kana and 37 + 100 ms for 35, `typo-eval --profile`).
+    `--no-typo-correction` switches it off.
+  - *Not done:* an error in the last kana before Enter; two errors next to each other; kana input. (AJIMEE and
+    HardBench typed in real time with the correction on: under "Live conversion".)
 - **Reading check (`AIReadingChecker`):** before merging (conversion and suggestion), AI candidates that cannot be
   read as the conversion key are dropped; the order is kept and if none passes the first stays. Lenient by design
   (one possible reading suffices; an exact reverse-conversion check lost correct answers): both sides are folded
