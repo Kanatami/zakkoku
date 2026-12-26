@@ -1,6 +1,6 @@
 # Genmai ライブ変換版
 
-macOS 用の日本語入力 [Genmai](https://github.com/subdiox/genmai-ime) 1.2.3 に、ライブ変換などを足した個人用の改良版です。
+macOS 用の日本語入力 [Genmai](https://github.com/subdiox/genmai-ime) 1.3.0 に、ライブ変換などを足した個人用の改良版です。
 変換は Mac の中だけで行い、打った文字を外部へ送りません。
 
 変換エンジンは [Mozc](https://github.com/google/mozc) を Swift へ移植したものです。文全体の変換には、Neural Engine で動く
@@ -82,7 +82,7 @@ Apple シリコンの Mac と Xcode 26 以降が必要です。元の Genmai は
 | `typo_correction` | `true` | 打ち間違いの修正 |
 | `suggestions_in_conversion` | `true` | スペースで予測候補を選択 |
 | `typing_log` | `false` | Genmai で打った内容の記録 |
-| `refine_delay_ms` | `50` | 打鍵が止まってから精密な変換を始めるまでの時間 |
+| `typo_delay_ms` | `50` | 打鍵が止まってから打ち間違いを探し始めるまでの時間 |
 | `live_commit_wait_ms` | `600` | Return を押したときに変換結果を待つ時間の上限 |
 
 ## 履歴の取り込み
@@ -138,7 +138,6 @@ M2 Pro で、1文字 120 ミリ秒の速さで打つ操作を再現して測り�
 | 打ち間違いを1か所入れた文、直後に確定 | 53 / 100 |
 | 同じ文、修正をオフにした場合 | 0 / 100 |
 
-AJIMEE と HardBench は、打ち間違いの修正を足す前の値です。正しく打った100文では、修正のオンとオフで結果は同じでした。
 消費電力は測っていません。測定の詳細と採用しなかった案は [CLAUDE.md](CLAUDE.md) にあります。
 
 ## 開発

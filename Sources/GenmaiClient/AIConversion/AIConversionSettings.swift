@@ -10,12 +10,8 @@ import GenmaiBase
 public struct AIConversionSettings: Codable, Equatable, Sendable {
   /// AI conversion is off by default: the IME then behaves exactly like Mozc.
   public var enabled: Bool
-  /// How long the conversion key waits for the AI result before falling back to Mozc's candidates.
-  public var timeoutMilliseconds: Int
   /// Maximum number of AI candidates (the AI top-1 plus alternatives) added to a segment's candidate list.
   public var candidateCount: Int
-  /// Beam width for the speculative last chunk only. Idle refinement retains full width.
-  public var draftBeams: Int
   /// The directory of the selected model; nil = `defaultModelDirectory(for: modelSize)`.
   public var modelDirectory: String?
   public var modelSize: AIModelSize { .default }
@@ -37,8 +33,8 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
   /// Live conversion: how long Enter waits for the AI result of the last keystrokes before it commits what is
   /// shown (the last result followed by the kana typed since). No UI.
   public var liveCommitWaitMilliseconds: Int
-  /// The typing pause after which the fast conversion of the composition is replaced by the exact one. No UI.
-  public var refineDelayMilliseconds: Int
+  /// The typing pause after which the composition is searched for a typing error (`typoCorrection`). No UI.
+  public var typoDelayMilliseconds: Int
   /// Learning from corrections (not in Mozc; `AIChoiceMemory`): a conversion the user commits with another text
   /// than the one shown is remembered and weighs on the AI conversion from then on. On by default.
   public var learnChoices: Bool
@@ -59,11 +55,7 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
   /// The words learned from corrections are scored by the model against the AI's top (no UI; off: only the hints).
   public var choiceScores: Bool
 
-  public static let defaultTimeoutMilliseconds = 30
-  public static let defaultDraftBeams = 2
-  public static let draftBeamRange = 1...5
   public static let defaultCandidateCount = 5
-  public static let timeoutRange = 0...5000
   public static let candidateCountRange = 1...10
   public static let defaultDictionaryWeight = 0.2
   public static let dictionaryWeightRange = 0.0...2.0
@@ -73,35 +65,23 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
   /// 600 ms for 198; the last two took 0.8 and 0.9 s.
   public static let defaultLiveCommitWaitMilliseconds = 600
   public static let liveCommitWaitRange = 0...2000
-  /// (400 before live conversion.) What Enter commits some time after the last kana depends on whether the exact
-  /// conversion is there. Typed at 120 ms per kana on an M2 Pro, right texts:
-  /// - HardBench (400 short readings), Enter after 0.2 s / 0.3 s: 198 / 296 with 200, 305 / 305 with 50 (the fast
-  ///   conversion alone has 198, the exact one 305).
-  /// - AJIMEE (first 60 sentences), Enter after 0.3 s: 54 with 200, 55 with 100, 57 with 50; all 200 sentences,
-  ///   after 0.3 s / 0.7 s: 179 / 183 with 400, 181 / 192 with 200.
-  /// The conversion was shown before the next key as often with 50 as with 200 (87.6 % / 87.7 %); text shown
-  /// before was rewritten 1.7 instead of 1.4 times per sentence. With 50 an exact conversion starts after nearly
-  /// every key and is cancelled by the next one: more model work while typing (its energy was not measured).
-  public static let defaultRefineDelayMilliseconds = 50
-  public static let refineDelayRange = 50...5000
+  public static let defaultTypoDelayMilliseconds = 50
+  public static let typoDelayRange = 50...5000
 
   public init(
-    enabled: Bool = false, timeoutMilliseconds: Int = AIConversionSettings.defaultTimeoutMilliseconds,
+    enabled: Bool = false,
     candidateCount: Int = AIConversionSettings.defaultCandidateCount, modelDirectory: String? = nil,
-    draftBeams: Int = AIConversionSettings.defaultDraftBeams,
     readingCheck: Bool = true,
     dictionaryWeight: Double = AIConversionSettings.defaultDictionaryWeight,
     dictionaryProposalWeight: Double = AIConversionSettings.defaultDictionaryProposalWeight, debugLog: Bool = false,
     liveConversion: Bool = false, learnChoices: Bool = true, choiceHints: Bool = false, choiceScores: Bool = true,
     liveCommitWaitMilliseconds: Int = AIConversionSettings.defaultLiveCommitWaitMilliseconds,
-    refineDelayMilliseconds: Int = AIConversionSettings.defaultRefineDelayMilliseconds,
+    typoDelayMilliseconds: Int = AIConversionSettings.defaultTypoDelayMilliseconds,
     suggestionsInConversion: Bool = true, typoCorrection: Bool = true,
     typingLog: Bool = false
   ) {
     self.enabled = enabled
-    self.timeoutMilliseconds = timeoutMilliseconds
     self.candidateCount = candidateCount
-    self.draftBeams = draftBeams
     self.modelDirectory = modelDirectory
     self.readingCheck = readingCheck
     self.dictionaryWeight = dictionaryWeight
@@ -115,14 +95,12 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     self.choiceHints = choiceHints
     self.choiceScores = choiceScores
     self.liveCommitWaitMilliseconds = liveCommitWaitMilliseconds
-    self.refineDelayMilliseconds = refineDelayMilliseconds
+    self.typoDelayMilliseconds = typoDelayMilliseconds
   }
 
   enum CodingKeys: String, CodingKey {
     case enabled
-    case timeoutMilliseconds = "timeout_ms"
     case candidateCount = "candidates"
-    case draftBeams = "draft_beams"
     case modelDirectory = "model_directory"
     case readingCheck = "reading_check"
     case dictionaryWeight = "dictionary_weight"
@@ -136,7 +114,7 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     case choiceHints = "choice_hints"
     case choiceScores = "choice_scores"
     case liveCommitWaitMilliseconds = "live_commit_wait_ms"
-    case refineDelayMilliseconds = "refine_delay_ms"
+    case typoDelayMilliseconds = "typo_delay_ms"
   }
 
   public init(from decoder: any Decoder) throws {
@@ -144,9 +122,7 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     self.init()
     enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
-    timeoutMilliseconds = try c.decodeIfPresent(Int.self, forKey: .timeoutMilliseconds) ?? timeoutMilliseconds
     candidateCount = try c.decodeIfPresent(Int.self, forKey: .candidateCount) ?? candidateCount
-    draftBeams = try c.decodeIfPresent(Int.self, forKey: .draftBeams) ?? draftBeams
     modelDirectory = try c.decodeIfPresent(String.self, forKey: .modelDirectory)
     if modelDirectory?.isEmpty == true {
       modelDirectory = nil
@@ -170,15 +146,13 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     choiceScores = try c.decodeIfPresent(Bool.self, forKey: .choiceScores) ?? choiceScores
     liveCommitWaitMilliseconds =
       try c.decodeIfPresent(Int.self, forKey: .liveCommitWaitMilliseconds) ?? liveCommitWaitMilliseconds
-    refineDelayMilliseconds =
-      try c.decodeIfPresent(Int.self, forKey: .refineDelayMilliseconds) ?? refineDelayMilliseconds
+    typoDelayMilliseconds =
+      try c.decodeIfPresent(Int.self, forKey: .typoDelayMilliseconds) ?? typoDelayMilliseconds
   }
 
   /// The values clamped to their valid ranges.
   public var sanitized: AIConversionSettings {
     var s = self
-    s.timeoutMilliseconds = min(max(s.timeoutMilliseconds, Self.timeoutRange.lowerBound), Self.timeoutRange.upperBound)
-    s.draftBeams = min(max(s.draftBeams, Self.draftBeamRange.lowerBound), Self.draftBeamRange.upperBound)
     s.candidateCount = min(
       max(s.candidateCount, Self.candidateCountRange.lowerBound), Self.candidateCountRange.upperBound)
     s.dictionaryWeight = min(
@@ -187,14 +161,13 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
       max(s.dictionaryProposalWeight, Self.dictionaryWeightRange.lowerBound), Self.dictionaryWeightRange.upperBound)
     s.liveCommitWaitMilliseconds = min(
       max(s.liveCommitWaitMilliseconds, Self.liveCommitWaitRange.lowerBound), Self.liveCommitWaitRange.upperBound)
-    s.refineDelayMilliseconds = min(
-      max(s.refineDelayMilliseconds, Self.refineDelayRange.lowerBound), Self.refineDelayRange.upperBound)
+    s.typoDelayMilliseconds = min(
+      max(s.typoDelayMilliseconds, Self.typoDelayRange.lowerBound), Self.typoDelayRange.upperBound)
     return s
   }
 
-  public var timeout: Duration { .milliseconds(sanitized.timeoutMilliseconds) }
   public var liveCommitWait: Duration { .milliseconds(sanitized.liveCommitWaitMilliseconds) }
-  public var refineDelay: Duration { .milliseconds(sanitized.refineDelayMilliseconds) }
+  public var typoDelay: Duration { .milliseconds(sanitized.typoDelayMilliseconds) }
 
   // MARK: - Model location
 

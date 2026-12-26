@@ -8,14 +8,13 @@ import SwiftUI
 /// English / Japanese strings of the AI tab (Mozc's Qt translations do not have them).
 public enum AIStrings {
   public enum Key: CaseIterable, Sendable {
-    case tab, sectionAI, enable, explanation, downloadToEnable, settingUp, sectionSettings, timeout, candidates,
-      draftBeams,
+    case tab, sectionAI, enable, explanation, downloadToEnable, settingUp, sectionSettings, candidates,
       sectionModel,
       modelInstalled,
       modelInstalledUnknown, modelNotInstalled,
       modelUpToDate, download, update, downloadNote, downloading, verifying, installing, cancel, installFailed,
       remove, removeConfirm, removeFailed, checkingLatest, latestFailed, retry,
-      checkAgain, saveFailed, milliseconds, preparing, rowInstalled, rowNotInstalled,
+      checkAgain, saveFailed, preparing, rowInstalled, rowNotInstalled,
       sectionTyping, liveConversion, liveConversionNote, learnChoices, learnChoicesNote
   }
 
@@ -29,9 +28,7 @@ public enum AIStrings {
     .explanation:
       "Converts with a local language model (genmai) in addition to the dictionary-based conversion and puts its result first when it differs. Your input is never sent over the network. Turned off, only the dictionary-based conversion is used.",
     .sectionSettings: "Settings",
-    .timeout: "Maximum wait at the conversion key",
     .candidates: "Number of AI candidates",
-    .draftBeams: "Beam width while typing (lower is faster)",
     .sectionModel: "Model",
     .modelInstalled: "Version %@ is installed.",
     .modelInstalledUnknown: "A model is installed (version unknown).",
@@ -56,7 +53,6 @@ public enum AIStrings {
     .removeFailed: "Could not remove the model: %@",
     .checkAgain: "Check again",
     .saveFailed: "Failed to save the AI conversion settings.",
-    .milliseconds: "%d ms",
     .sectionTyping: "While typing",
     .liveConversion: "Convert while typing (live conversion)",
     .liveConversionNote:
@@ -75,9 +71,7 @@ public enum AIStrings {
     .explanation:
       "辞書を用いた変換に加えてローカルの言語モデル (genmai) で変換し、結果が異なる場合はそれを第一候補にします。入力内容がネットワークに送信されることはありません。オフにすると辞書を用いた変換だけを使います。",
     .sectionSettings: "設定",
-    .timeout: "変換キーでの最大待ち時間",
     .candidates: "AI 候補の数",
-    .draftBeams: "入力中の探索幅（小さいほど速度優先）",
     .sectionModel: "モデル",
     .modelInstalled: "バージョン %@ がインストールされています。",
     .modelInstalledUnknown: "モデルがインストールされています（バージョン不明）。",
@@ -102,7 +96,6 @@ public enum AIStrings {
     .removeFailed: "モデルを削除できませんでした: %@",
     .checkAgain: "再確認",
     .saveFailed: "AI 変換の設定を保存できませんでした。",
-    .milliseconds: "%d ミリ秒",
     .sectionTyping: "入力中の動作",
     .liveConversion: "入力中に自動で変換する（ライブ変換）",
     .liveConversionNote: "入力中のかなを変換結果に置き換えて表示します。Return で確定、Esc でかなに戻し、スペースで候補を表示します。",
@@ -166,12 +159,6 @@ public enum AIStrings {
 }
 
 extension ConfigDialogModel {
-  static let aiTimeoutItems: [Int] = [0, 15, 30, 50, 100, 200, 300, 500, 1000, 2000]
-
-  static var aiTimeoutPickerItems: [(Int, String)] {
-    aiTimeoutItems.map { ($0, String(format: AIStrings.text(.milliseconds), $0)) }
-  }
-
   static var aiCandidatePickerItems: [(Int, String)] {
     AIConversionSettings.candidateCountRange.map { ($0, "\($0)") }
   }
@@ -184,7 +171,6 @@ extension ConfigDialogModel {
 
     var body: some View {
       Form {
-        SettingsPaneHeader(pane: .ai)
         Section {
           AIModelRow(model: model, size: .default)
         } header: {
@@ -221,12 +207,6 @@ extension ConfigDialogModel {
         }
         .disabled(!model.aiConversionEnabled)
         Section {
-          ConfigPicker(
-            label: AIStrings.text(.timeout), selection: $model.aiValues.timeoutMilliseconds,
-            items: ConfigDialogModel.aiTimeoutPickerItems)
-          ConfigPicker(
-            label: AIStrings.text(.draftBeams), selection: $model.aiValues.draftBeams,
-            items: AIConversionSettings.draftBeamRange.map { ($0, "\($0)") })
           ConfigPicker(
             label: AIStrings.text(.candidates), selection: $model.aiValues.candidateCount,
             items: ConfigDialogModel.aiCandidatePickerItems)

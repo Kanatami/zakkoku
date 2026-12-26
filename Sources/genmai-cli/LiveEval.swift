@@ -1,6 +1,6 @@
 // genmai-cli live-eval: what live conversion shows while typing and what Enter commits.
 //
-//   genmai-cli live-eval [--typing-ms N[,N]] [--enter-delay-ms N[,N]] [--commit-wait-ms N] [--refine-delay-ms N]
+//   genmai-cli live-eval [--typing-ms N[,N]] [--enter-delay-ms N[,N]] [--commit-wait-ms N] [--typo-delay-ms N]
 //                        [--draft-beams N] [--limit N] [--errors]
 //                        [--out-dir DIR] [--model DIR] <anco-format set.json>...
 //
@@ -219,15 +219,14 @@ func runLiveEval(_ arguments: [String]) async {
   let typing = numbers("--typing-ms", [120])
   let enterDelays = option("--enter-delay-ms").map { $0.split(separator: ",").compactMap { Int($0) } }
   let commitWait = option("--commit-wait-ms").flatMap(Int.init).map { Duration.milliseconds($0) }
-  let refineDelay = option("--refine-delay-ms").flatMap(Int.init)
-  let draftBeams = option("--draft-beams").flatMap(Int.init)
+  let typoDelay = option("--typo-delay-ms").flatMap(Int.init)
   let limit = option("--limit").flatMap(Int.init)
   let outDir = option("--out-dir")
   let model = option("--model")
   let errors = flag("--errors")
   if args.isEmpty || typing.isEmpty {
     fail(
-      "usage: genmai-cli live-eval [--typing-ms N[,N]] [--enter-delay-ms N[,N]] [--commit-wait-ms N] [--refine-delay-ms N] [--draft-beams N] [--limit N] [--errors] [--out-dir D] <set.json>..."
+      "usage: genmai-cli live-eval [--typing-ms N[,N]] [--enter-delay-ms N[,N]] [--commit-wait-ms N] [--typo-delay-ms N] [--limit N] [--errors] [--out-dir D] <set.json>..."
     )
   }
 
@@ -238,8 +237,7 @@ func runLiveEval(_ arguments: [String]) async {
   SystemUtil.setUserProfileDirectory(profile.path)
 
   var settings = AIConversionSettings(enabled: true, liveConversion: true, learnChoices: false)
-  if let refineDelay { settings.refineDelayMilliseconds = refineDelay }
-  if let draftBeams { settings.draftBeams = draftBeams }
+  if let typoDelay { settings.typoDelayMilliseconds = typoDelay }
   if flag("--no-typo-correction") { settings.typoCorrection = false }
   if let model {
     settings.modelDirectory = model
@@ -257,7 +255,7 @@ func runLiveEval(_ arguments: [String]) async {
   }
   await hook.waitForReadingCheck()
   print(
-    "live-eval: Enter waits at most \(Int(milliseconds(commitWait ?? settings.liveCommitWait))) ms, exact conversion after \(settings.sanitized.refineDelayMilliseconds) ms, \(settings.sanitized.draftBeams) draft beams, model \(settings.resolvedModelDirectory.path)")
+    "live-eval: Enter waits at most \(Int(milliseconds(commitWait ?? settings.liveCommitWait))) ms, typing errors after \(settings.sanitized.typoDelayMilliseconds) ms, model \(settings.resolvedModelDirectory.path)")
 
   for path in args {
     var items = (try? loadSet(path)) ?? []
@@ -342,7 +340,7 @@ func runLiveEval(_ arguments: [String]) async {
         let url = URL(filePath: outDir).appending(path: "live_\(name)_\(interval)ms.json")
         let doc: [String: Any] = [
           "typing_ms": interval, "commit_wait_ms": milliseconds(commitWait ?? settings.liveCommitWait),
-          "refine_delay_ms": settings.sanitized.refineDelayMilliseconds, "enter": document,
+          "typo_delay_ms": settings.sanitized.typoDelayMilliseconds, "enter": document,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys]) {
           try? data.write(to: url)

@@ -204,22 +204,27 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   conversion of the composition).
 - **The conversion key never blocks.** `augmentConversion` only uses a result that is already there
   (`ConversionAugmenter.readyResult`). A result still in flight is awaited *before* the key is evaluated:
-  `AIConversionHook.conversionWait(for:)` returns a task bounded by `timeout_ms` (default 30 ms; zero skips the wait; on timeout the
-  conversion is cancelled, not awaited). `GenmaiInputController.aiConversionGate` reports the key as handled,
-  queues it and the keys typed meanwhile and sends them in order afterwards; any other converter request first
-  flushes the queue. In-process clients use `hook.sendKey(_:via:)`.
-- **Background conversion (`GenmaiAugmenter`)**, after every composition change: (1) exact conversion of the
-  finished chunks, (2) speculative conversion with draft-and-verify (last chunk: `draft_beams`, 1–5, default 2), latest wins (at most
-  one running and one waiting), (3) after a pause of `refine_delay_ms` (default 50) an exact conversion that
-  restores the full n-best list.
+  `AIConversionHook.conversionWait(for:)` waits for the current result with a five-second stall guard.
+  The evaluation CLI can override this for diagnostics. `GenmaiInputController.aiConversionGate` queues
+  keys until completion and sends them in order. Other converter requests first flush the queue.
+  In-process clients use `hook.sendKey(_:via:)`.
+- **Background conversion (`GenmaiAugmenter`)** runs the full conversion once per composition.
+  With dictionary support and a sentence verification model, chunk decoding runs only on fallback.
+  Other models pre-convert finished chunks while typing. Suggestions and SPACE share the same task and result. A new
+  composition cancels superseded work. A dictionary that arrives or changes meanwhile (startup, a word learned from
+  a correction) starts the conversion in flight again, and whoever waits for it gets the new result
+  (`State.successor`; not in Genmai 1.3.0, where that conversion was lost). The only delayed second step (not in Genmai) is the search for a typing error
+  after a pause of `typo_delay_ms` (default 50; below, "Typing errors").
   Results are cached (8). The reading is the preedit without pending romaji letters (full-width in the default
   preedit form: かいｓ → かい); a pending ｎ counts as ん, like the engine's conversion query.
 - **Decoding speed-ups (`GenmaiCoreMLModel`):** *prompt KV reuse* — the KV of the last prompt stays in the prompt
   slots and a new prompt prefills from its first differing token, so only the new kana are prefilled.
-  *Draft-and-verify* (speculation only) — the previous best output is appended to the prompt and verified in the
-  prefill; the longest prefix whose tokens are each the argmax by ≥ 2 log-prob is accepted and the beam search
-  continues after it, continuing only the best hypothesis of earlier chunks (same top-1 as without it on the eval
-  sets). `warmup` runs one conversion at load time.
+  Sentence verification can use spare slots in the same tree to predict the next correction from a previous
+  reading. The new prompt is evaluated in full. A second call is skipped only if the independently computed
+  correction matches that branch token for token and uses the same tree width. Beam fallback can reuse the
+  first log-probability row for an identical prompt on the same tree. Neither cache publishes a suggestion.
+  The separate decoder draft-and-verify option is available for experiments only.
+  `warmup` runs one conversion at load time.
 - **Memory:** the model's packages are memory-mapped by Core ML; the IME's footprint grows by about 90 MB (small) /
   150 MB (medium) at most while converting. Turning AI conversion off releases the converter.
 - **Readings and forms:** the model gets the conversion key in the *preedit* character form ("？", "（", as in its
@@ -237,11 +242,9 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   (`keptUserWords` in the debug log).
 - **AI result in the suggestion window:** `augmentSuggestion` computes what the conversion key would show (an
   engine conversion of a copy of the segments + the same merge) and puts it first, so the first suggestion equals
-  the conversion result. Until the result for the current composition is ready, the last AI suggestion stays on
-  top, extended by the kana typed since (`keepLastSuggestion`), so the row does not flicker. When a result arrives
-  after the key was answered, `GenmaiInputController.aiSuggestionUpdate` re-requests the suggestion with
-  MOVE_CURSOR to the current position (re-runs `suggest` without changing the composition) and updates only the
-  candidate window; stale refreshes (another output meanwhile, queued keys, different preedit) are ignored.
+  the conversion result. While the model works, controllers update the preedit immediately and
+  withhold the provisional suggestion list. On completion, MOVE_CURSOR refreshes only the list for
+  the unchanged composition. A failure reveals the original dictionary suggestions.
 - **Candidate window stability:** size and position change in one `setFrame`; `CandidatePlacement.keepSide` keeps
   the window above the preedit for the rest of a composition once it went there; unchanged lists are not redrawn.
 - **Suggestions kept by the conversion key (setting `suggestions_in_conversion`, default on, no UI; not in
@@ -265,7 +268,7 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
     typed is searched once (costs to and from every position); a candidate costs only the words that touch the kana
     that changed (`Search.cost(of:)`, exact; a word that starts before the change is looked up only where a word
     can go on, `hasLongerKey`). `gain` = cost typed − cost candidate. Readings up to 40 kana.
-  - *The model's say (`GenmaiAugmenter`, in the exact conversion after the typing pause, beside it):* the best
+  - *The model's say (`GenmaiAugmenter`, after the typing pause `typo_delay_ms`):* the best
     candidate with gain ≥ 4000 (and the next one within 2000 of it) is converted, and it is taken if
     gain / 500 + `rating`(its conversion) − `rating`(the conversion of the reading typed) ≥ 16.
     `GenmaiConverter.rating` is the conversion score plus the model's score of the text as language, as `rerank`
@@ -276,7 +279,7 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
     last kana is corrected when the next kana is typed, and not at all if Enter follows it. Letters still being
     typed at the end are not part of the reading.
   - *A correction taken holds (`GenmaiAugmenter.State.corrections`):* a composition that begins with the kana typed
-    up to the error is converted as the corrected beginning and what follows, in the fast conversion too, so the
+    up to the error is converted as the corrected beginning and what follows, without the pause, so the
     text does not go back to the conversion of the error at each keystroke; the next error is searched after it.
     It ends when the user deletes into it. `readyResult` stays the conversion of the reading typed;
     `correction(reading:context:maxResults:)` gives the other one.
@@ -292,11 +295,11 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
     2113 beginnings were changed at the threshold 12. The model's own first text reads as the reading meant for
     only 28 of the 400 (that was the first idea: offer what the reading check drops).
   - *Typed in real time (`genmai-cli live-eval`, 120 ms per kana, Enter right after the last kana, the first 100
-    items of each set):* readings with an error: 53 right (0 of 100 without the correction; the fragments are
-    short, so many errors are in the last kana, and a letter left at the end is not part of the reading), Enter
-    waits median 260 / p90 367 ms. Readings typed correctly: the same 100 texts with and without the correction (89
-    right), Enter waits median 148 / p90 233 ms (131 / 236 without; the search takes 8 + 26 ms for 14 kana and
-    37 + 100 ms for 35, `typo-eval --profile`). `live-eval --no-typo-correction` turns it off.
+    items of each set, Genmai 1.3.0's conversion):* readings with an error: 53 right (0 of 100 without the
+    correction; the fragments are short, so many errors are in the last kana, and a letter left at the end is not
+    part of the reading), Enter waits median 226 / p90 338 ms (126 / 164 without). Readings typed correctly: 88
+    right with and without the correction, Enter waits median 163 / p90 209 ms (92 / 135 without: the pause
+    `typo_delay_ms` and the search). `--no-typo-correction` switches it off.
   - *Not done:* an error in the last kana before Enter; two errors next to each other; kana input; AJIMEE and
     HardBench typed in real time with the correction on (only the search and the rule were run on them).
 - **Reading check (`AIReadingChecker`):** before merging (conversion and suggestion), AI candidates that cannot be
@@ -317,16 +320,16 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   text is inserted and the composition reverted (`noteLiveCommit` keeps it as left context). Before Enter is
   evaluated the result in flight is awaited (`liveCommitWait`, `live_commit_wait_ms`, default 600: AJIMEE's 200
   sentences typed at 120 ms per kana on an M2 Pro, Enter right after the last kana, had the conversion of the whole
-  sentence within 100 ms for 129, 200 ms for 164, 400 ms for 191 and 600 ms for 198). The result awaited is the
-  exact conversion, not only the fast one that precedes it by `refine_delay_ms`: Enter right after the last kana
-  then commits the right text for 305 instead of 198 of HardBench's 400 readings (wait: median 109, p90 139,
-  max 264 ms) and for 57 instead of 54 of AJIMEE's first 60 sentences (median 159, p90 304, max 634 ms); Enter
-  0.3 s after the last kana waits for nothing. With the defaults, all 200 AJIMEE sentences, Enter 0.3 s / 0.7 s
-  after the last kana: 191 / 192 right. `live_commit_wait_ms` 0 switches the wait off. ESC shows the
+  sentence within 100 ms for 129, 200 ms for 164, 400 ms for 191 and 600 ms for 198). The search for a typing
+  error that follows the conversion is awaited as well. Typed at 120 ms per
+  kana on an M2 Pro with Genmai 1.3.0's conversion, Enter right after the last kana: 305 of HardBench's 400 readings
+  right (wait: median 135, p90 179 ms) and 192 of AJIMEE's 200 sentences (median 153, p90 276, max 565 ms); 192
+  as well when Enter follows 0.7 s later. (With 1.2.3's fast conversion followed by an exact one: 305, 191 and 192,
+  the conversion on screen 33-53 instead of 56-76 ms after a key at the median.) `live_commit_wait_ms` 0 switches the wait off. ESC shows the
   kana again (a second ESC cancels), SPACE converts as usual, `commitComposition` (input source switched, focus
   lost) commits the text shown. Nothing changes in a password field (the session commits without converting).
   Evaluation: `genmai-cli live-eval [--typing-ms N[,N]] [--enter-delay-ms N[,N]] [--commit-wait-ms N]
-  [--refine-delay-ms N] [--draft-beams N] [--limit N] [--errors] [--out-dir D] <set.json>...` types in real time and
+  [--typo-delay-ms N] [--limit N] [--errors] [--out-dir D] <set.json>...` types in real time and
   reports how often the conversion of the whole reading was shown before the next key, how often text shown before
   was rewritten, and what Enter commits right after the last kana and later.
 - **Romaji typed with another input source (not in Mozc):** the reconversion command (Ctrl+Shift+R in the
@@ -396,15 +399,24 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   The prompt's hint slot (`choice_hints`, default off) fixes nothing by itself (the 90M model does not follow it)
   and lowers the result when combined; replacing the word wherever it occurs (`rule`) breaks sentences the
   correction was not made in.
-- **Left context:** IMK surrounding text up to 500 characters plus text committed in the session; reset on
+- **Left context:** The IME uses the last 64 characters of surrounding and committed text combined. The current
+  composition stays intact. Context resets on
   activation, RESET_CONTEXT or an empty preceding text. The model tends to copy the context: a wrong conversion
   committed earlier in the same field can be repeated.
-- **Settings:** `<profile>/ai_conversion.json` (`AIConversionSettings`: `enabled`, `timeout_ms`, `candidates`,
+  *Is 64 enough?* 722 phrases of Wikipedia / KWDLC documents with more than 64 characters before them (median 92,
+  the texts as published), right conversions with the last 500 / 200 / 64 / 0 characters: 636 / 637 / 634 / 603.
+  500 against 64: 4 phrases gained, 2 lost. 105 phrases with a misleading word before them: 61 / 61 / 61 / 65. The
+  model works 14.7 ms per key with 500 and 11.7 with 64 (M2 Pro, 1.2.3's conversion).
+- **genmai-310M instead of 90M (2026-12-26, v1.0.1, same code and dictionary settings):** right conversions
+  310M / 90M: HardBench 257 / 305 of 400, AJIMEE 187 / 192 of 200, the 722 phrases above 634 / 635. Typed at 120 ms
+  per kana the conversion was on screen before the next key for 54 % / 93 % of the keys (short sentences) and
+  33 % / 89 % (AJIMEE); the model works 20-24 / 6-11 ms per key. It has no sentence verification. Not used.
+- **Settings:** `<profile>/ai_conversion.json` (`AIConversionSettings`: `enabled`, `candidates`,
   `model_directory`, `reading_check`, `dictionary_weight`, `dictionary_proposal_weight`, `debug_log`,
-  `live_conversion`, `learn_choices`, `choice_hints`, `choice_scores`, `live_commit_wait_ms`, `refine_delay_ms`,
+  `live_conversion`, `learn_choices`, `choice_hints`, `choice_scores`, `live_commit_wait_ms`, `typo_delay_ms`,
   `suggestions_in_conversion`, `typo_correction`, `typing_log`),
   edited in the settings tab "AI" and re-read on the reload notification. `model_directory`, `reading_check`, the
-  dictionary weights, `debug_log`, `choice_hints`, `choice_scores`, `live_commit_wait_ms`, `refine_delay_ms` and
+  dictionary weights, `debug_log`, `choice_hints`, `choice_scores`, `live_commit_wait_ms`, `typo_delay_ms`,
   `suggestions_in_conversion`, `typo_correction` and `typing_log` have
   no UI (development / diagnosis);
   the model folder is managed by the installer, so the AI tab shows only which model and release is installed.
@@ -422,9 +434,9 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
     keys to event taps during secure input (password fields).
   - `Tools/typing-recorder/install.sh [--stop | --start | --remove]`, `show.py [--day D] [--fixes]`.
 - **Debug log (opt-in):** `"debug_log": true` appends one line per AI event to `<profile>/ai_debug.log` (rotated at
-  8 MB): source (`ready` / `awaited` / `timeout` / `error` / `suggestion` / `refine`), reading, last 40 characters of
+  8 MB): source (`ready` / `awaited` / `timeout` / `error` / `suggestion`), reading, last 40 characters of
   context, latency, n-best and what was shown. **It contains the typed text**; turn it off after diagnosing.
-- **Evaluation:** `genmai-cli session-eval [--timeout-ms N] [--draft-beams N] [--settle none|chunks|idle] [--typing-ms N[,N]]
+- **Evaluation:** `genmai-cli session-eval [--timeout-ms N] [--settle none|chunks|idle] [--typing-ms N[,N]]
   [--space-delay-ms N] [--trace] [--errors] [--profile-copy DIR] [--debug-log] [--no-reading-check] [--out-dir D]
   <set.json>...` types each reading through `SessionHandlerBackend` with and without the hook (real-time typing with `--typing-ms`),
   presses the conversion key and reports accuracy, latency, where the result came from and the model's busy time
@@ -586,8 +598,8 @@ table; use "…" and "ユーザー".
   uninstaller's with a trash badge; same glyph (Hiragino Mincho ProN W6), colors and shape. Each bundle gets an
   Icon Composer `Assets.car` (`CFBundleIconName`, macOS 26+: the system draws shape and glass) and an `.icns` on
   the macOS icon grid (`CFBundleIconFile`, macOS 15).
-- Logging out: a first installation shows up in the input menu only after the user logs out and in (the installer
-  pages and the welcome window say so); updates take effect at once (postinstall restarts GenmaiIME). After
+- Installation: postinstall registers Genmai and requests all default modes in the console user's GUI session.
+  A second process checks the enabled modes. macOS may require approval in Keyboard settings. After
   uninstalling, logging out is enough (the uninstaller offers "Log Out Now"; no restart).
 - Install location: Installer offers "all users" (`/Library/Input Methods`, the default; Installer asks for an
   administrator) or "me only" (`~/Library/Input Methods`, no administrator rights) — distribution.xml `domains`;
@@ -627,8 +639,8 @@ table; use "…" and "ユーザー".
 - Updates (GenmaiClient/Update): `GenmaiAppRelease.latest` (GitHub API `/repos/.../releases`: highest vX.Y.Z, no
   drafts / pre-releases, with a .pkg asset; size + SHA-256 `digest`), `GenmaiUpdater.download` (shared
   `FileDownload`, also used by the model installer), `GenmaiUpdateSettings` (`<profile>/update.json`:
-  `automatic_check` (default on), `last_check`, `skipped_version`). The IME (`GenmaiMac/GenmaiUpdateChecker`) checks
-  once a day and posts a notification that opens the app screen `update_dialog`; the settings have
+  `automatic_check` (default on), `last_check`, `skipped_version`, `available_version`). The sandboxed IME
+  (`GenmaiMac/GenmaiUpdateChecker`) launches GenmaiApp in background_update_check mode once a day and posts a notification that opens the app screen `update_dialog`; the settings have
   the "Updates" pane (`GenmaiUpdateModel`). The downloaded package has no quarantine attribute and is installed
   where Genmai is (`GenmaiPackageInstaller`).
 

@@ -33,10 +33,13 @@ import GenmaiProtocol
 import Synchronization
 
 public final class AIConversionHook: Sendable {
-  /// The left context passed to the model is at most this many characters.
-  public static let maxContextLength = 500
+  /// Limit only committed left context. The active composition is passed separately in full.
+  public static let maxContextLength = 64
 
   public let augmenter: any ConversionAugmenter
+  /// Safety limit for a stalled model, independent of the user profile.
+  public static let stallLimitMilliseconds = 5000
+  private let stallLimit: Duration
 
   /// What happened at the last conversion key (diagnostics, self test, evaluation).
   public struct ConversionRecord: Sendable, Equatable {
@@ -60,9 +63,9 @@ public final class AIConversionHook: Sendable {
     var committed = ""
     /// The last composition handed to `prepare`.
     var lastReading = ""
-    /// The last AI suggestion shown (`reading` in preedit form → the text on top), kept on screen until the AI
-    /// result for the extended composition is ready.
-    var lastSuggestion: Suggestion?
+    /// A suggestion was built before its result arrived. The cache can fill
+    /// between prediction and the controller asking for the update task.
+    var pendingSuggestion: (reading: String, context: String)?
     /// Live conversion: what the conversion key would show for `reading` (the last ready AI result merged into
     /// Mozc's conversion), whether or not it differs from Mozc's own suggestion.
     var live: Suggestion?
@@ -205,11 +208,13 @@ public final class AIConversionHook: Sendable {
 
   public init(
     augmenter: any ConversionAugmenter, settings: AIConversionSettings = AIConversionSettings(),
-    debugLog: AIConversionDebugLog = AIConversionDebugLog(), choices: AIChoiceMemory = AIChoiceMemory()
+    debugLog: AIConversionDebugLog = AIConversionDebugLog(), choices: AIChoiceMemory = AIChoiceMemory(),
+    stallLimit: Duration = .milliseconds(AIConversionHook.stallLimitMilliseconds)
   ) {
     self.augmenter = augmenter
     self.debugLog = debugLog
     self.choices = choices
+    self.stallLimit = stallLimit
     apply(settings)
   }
 
@@ -439,6 +444,7 @@ public final class AIConversionHook: Sendable {
     state.withLock { s in
       s.activeSession = input.id
       var session = s.sessions[input.id] ?? SessionState()
+      session.pendingSuggestion = nil
       if input.type == .sendCommand && input.command.type == .resetContext {
         session = SessionState()
       }
@@ -477,7 +483,6 @@ public final class AIConversionHook: Sendable {
       let reading = Self.compositionReading(output)
       if reading.isEmpty {
         session.lastReading = ""
-        session.lastSuggestion = nil
         session.live = nil
         session.suggestions = nil
       } else if reading != session.lastReading {
@@ -503,7 +508,7 @@ public final class AIConversionHook: Sendable {
   }
 
   static func suffix(_ text: String) -> String {
-    text.count <= maxContextLength ? text : String(text.suffix(maxContextLength))
+    String(text.suffix(maxContextLength))
   }
 
   /// The hiragana of a composition (no conversion in progress), without the pending romaji at its end; "" while
@@ -589,7 +594,6 @@ public final class AIConversionHook: Sendable {
         record.error != nil ? .error : record.timedOut ? .timeout : wait != nil ? .awaited : .ready
       let info = augmenter.resultInfo(reading: reading, context: context)
       var note = "waited=\(Int(AIConversionDebugLog.milliseconds(record.waited)))ms"
-      if let info { note += info.exact ? " exact" : " draft" }
       if record.outcome.keptLearned > 0 { note += " keptLearned=\(record.outcome.keptLearned)" }
       if record.outcome.keptUserWords > 0 { note += " keptUserWords=\(record.outcome.keptUserWords)" }
       if record.outcome.keptDictionaryWords > 0 {
@@ -714,7 +718,9 @@ public final class AIConversionHook: Sendable {
     let context = conversionContext(segments)
     guard let raw = augmenter.readyResult(reading: reading, context: context, maxResults: settings.candidateCount)
     else {
-      keepLastSuggestion(reading: reading, context: context, segments)
+      state.withLock { s in
+        s.sessions[s.activeSession]?.pendingSuggestion = (reading, context)
+      }
       return
     }
     if settings.typoCorrection,
@@ -746,11 +752,7 @@ public final class AIConversionHook: Sendable {
       key: key, reading: reading, context: context, pieces: Self.topPieces(conversion), displayed: false)
     let segment = segments.mutableConversionSegment(0)
     let engineTop = segment.candidatesSize > 0 ? segment.candidate(0).value : ""
-    // Carry only an actual AI correction. Extending a dictionary prediction
-    // (e.g. よろ → 丁) or unchanged kana can hide the next completion.
     state.withLock { s in
-      s.sessions[s.activeSession]?.lastSuggestion =
-        shown != engineTop && shown != reading ? Suggestion(reading: reading, text: shown) : nil
       s.sessions[s.activeSession]?.live = Suggestion(reading: reading, text: shown)
       s.sessions[s.activeSession]?.shown = shownConversion
     }
@@ -770,7 +772,7 @@ public final class AIConversionHook: Sendable {
       if !dropped.isEmpty { note += " unreadable=\(dropped)" }
       debugLog.write(
         AIConversionDebugLog.Event(
-          source: info?.exact == true ? .refine : .suggestion, reading: reading, context: context,
+          source: .suggestion, reading: reading, context: context,
           latency: info?.latency, texts: texts, shown: shown, note: note))
     }
   }
@@ -802,7 +804,6 @@ public final class AIConversionHook: Sendable {
     let shown = Self.topValue(conversion)
     guard !shown.isEmpty, shown != reading else { return false }
     state.withLock { s in
-      s.sessions[s.activeSession]?.lastSuggestion = Suggestion(reading: reading, text: shown)
       s.sessions[s.activeSession]?.live = Suggestion(reading: reading, text: shown)
       s.sessions[s.activeSession]?.shown = nil
     }
@@ -814,49 +815,33 @@ public final class AIConversionHook: Sendable {
       let info = augmenter.resultInfo(reading: reading, context: context)
       debugLog.write(
         AIConversionDebugLog.Event(
-          source: info?.exact == true ? .refine : .suggestion, reading: reading, context: context,
+          source: .suggestion, reading: reading, context: context,
           latency: info?.latency, texts: texts, shown: shown, note: "typing error, converted as \(correction.reading)"))
     }
     return true
   }
 
-  /// Until the AI result for `reading` is ready (it arrives 30-60 ms after the keystroke, then the input
-  /// controller refreshes the suggestion), the last AI suggestion stays on top, extended by the kana typed since
-  /// (母は歯を折っ + た), so that the AI row does not disappear and come back on every keystroke. It reads as the
-  /// whole composition, so selecting it commits a complete text. Nothing is shown after deleting characters.
-  private func keepLastSuggestion(reading: String, context: String, _ segments: Segments) {
-    guard let last = state.withLock({ s in s.sessions[s.activeSession]?.lastSuggestion }),
-      reading.hasPrefix(last.reading)
-    else {
-      return
-    }
-    let text = last.text + reading.dropFirst(last.reading.count)
-    let segment = segments.mutableConversionSegment(0)
-    let engineTop = segment.candidatesSize > 0 ? segment.candidate(0).value : ""
-    if text != engineTop {
-      AIConversionMerger.promote(text, in: segment, to: 0)
-    }
-    if debugLog.isEnabled {
-      debugLog.write(
-        AIConversionDebugLog.Event(
-          source: .suggestion, reading: reading, context: context, latency: nil, texts: [], shown: text,
-          note: "kept from \(last.reading)"))
-    }
-  }
-
-  /// If the AI result for the active session's composition is still being computed (or refined), a task that
+  /// If the AI result for the active session's composition is still being computed (or its search for a typing
+  /// error runs), a task that
   /// finishes when it is there: true if the suggestion should be re-requested (a new top-1). nil when AI
   /// conversion is off or nothing is in flight. The caller checks that the composition did not change meanwhile.
   public func suggestionUpdate() -> Task<Bool, Never>? {
     guard augmenter.isReady else { return nil }
-    let request: (String, String)? = state.withLock { s in
+    let request: (String, String, Bool)? = state.withLock { s in
       guard s.settings.enabled, let session = s.sessions[s.activeSession], !session.lastReading.isEmpty else {
         return nil
       }
-      return (session.lastReading, Self.suffix(session.surrounding + session.committed))
+      let context = Self.suffix(session.surrounding + session.committed)
+      let pending = session.pendingSuggestion
+      s.sessions[s.activeSession]?.pendingSuggestion = nil
+      return (session.lastReading, context, pending?.reading == session.lastReading && pending?.context == context)
     }
-    guard let (reading, context) = request else { return nil }
-    return augmenter.resultUpdate(reading: reading, context: context)
+    guard let (reading, context, missed) = request else { return nil }
+    if let update = augmenter.resultUpdate(reading: reading, context: context) { return update }
+    if missed, augmenter.readyResult(reading: reading, context: context, maxResults: 1)?.first != nil {
+      return Task { true }
+    }
+    return nil
   }
 
   // MARK: - Live conversion (asked by the input controller after every output)
@@ -943,9 +928,7 @@ public final class AIConversionHook: Sendable {
 
   /// Live conversion on and the AI result of the active session's composition still being computed: a task that
   /// finishes when the result is there or after `timeout` (nil: `live_commit_wait_ms`), whichever comes first.
-  /// The result is the exact conversion: where only the fast one is there, the exact one that follows it after
-  /// `refine_delay_ms` is awaited as well (HardBench typed at 120 ms per kana, Enter right after the last kana:
-  /// the fast conversion is right for 198 of 400, the exact one for 305).
+  /// The search for a typing error that follows the conversion after `typo_delay_ms` is awaited as well.
   /// The caller awaits it before Enter commits, so that the text typed last is committed converted (committing
   /// the last result with the kana typed since costs the user far more than the wait; the measurement behind the
   /// default is at `AIConversionSettings.defaultLiveCommitWaitMilliseconds`). nil: nothing to wait for.
@@ -962,19 +945,19 @@ public final class AIConversionHook: Sendable {
     }
     guard let (reading, context, count, limit) = request else { return nil }
     let augmenter = self.augmenter
-    let fast = augmenter.readyResult(reading: reading, context: context, maxResults: count) != nil
-    if fast, augmenter.resultInfo(reading: reading, context: context)?.exact != false { return nil }
-    // the fast conversion in flight, or (it is there) the exact one
+    let converted = augmenter.readyResult(reading: reading, context: context, maxResults: count) != nil
+    if converted, augmenter.resultInfo(reading: reading, context: context)?.final != false { return nil }
+    // the conversion in flight, or (it is there) the search
     guard let update = augmenter.resultUpdate(reading: reading, context: context) else { return nil }
     let deadline = ContinuousClock.now + limit
     return Task.detached {
       let (events, sink) = AsyncStream<Void>.makeStream()
       let work = Task.detached {
         _ = await update.value
-        if !fast, augmenter.resultInfo(reading: reading, context: context)?.exact == false,
-          let exact = augmenter.resultUpdate(reading: reading, context: context)
+        if !converted, augmenter.resultInfo(reading: reading, context: context)?.final == false,
+          let search = augmenter.resultUpdate(reading: reading, context: context)
         {
-          _ = await exact.value
+          _ = await search.value
         }
         sink.yield()
       }
@@ -996,7 +979,6 @@ public final class AIConversionHook: Sendable {
       guard var session = s.sessions[s.activeSession] else { return }
       session.committed = Self.suffix(session.committed + text)
       session.lastReading = ""
-      session.lastSuggestion = nil
       session.live = nil
       // committed as shown: nothing a later commit of the same reading could correct
       session.shown = nil
@@ -1181,13 +1163,13 @@ public final class AIConversionHook: Sendable {
   }
 
   /// If `key` will convert the active session's composition and the AI result for it is not ready yet, a task
-  /// that finishes when the result is ready or after `timeout_ms` (whichever comes first). The caller awaits it
+  /// that finishes when the result is ready or the model stalls. The caller awaits it
   /// and then evaluates the key, which picks the result up without waiting. nil: evaluate the key right away.
   public func conversionWait(for key: KeyEvent) -> Task<Void, Never>? {
     guard Self.isConversionKey(key), augmenter.isReady else { return nil }
     let request: (String, String, AIConversionSettings)? = state.withLock { s in
-      // Zero means cache-only. Do not queue SPACE or later keys behind a racing timer.
-      guard s.settings.enabled, s.settings.timeoutMilliseconds > 0,
+      // Zero in the evaluation CLI means cache-only. Do not queue SPACE or later keys behind a racing timer.
+      guard s.settings.enabled, stallLimit > .zero,
         let session = s.sessions[s.activeSession], !session.lastReading.isEmpty
       else { return nil }
       return (session.lastReading, Self.suffix(session.surrounding + session.committed), s.settings)
@@ -1197,7 +1179,7 @@ public final class AIConversionHook: Sendable {
     else { return nil }
     let augmenter = self.augmenter
     let start = ContinuousClock.now
-    let deadline = start + settings.timeout
+    let deadline = start + stallLimit
     return Task.detached { [weak self] in
       // The first of: the result (or its error), the timeout. On timeout the conversion is cancelled but not
       // awaited (it stops at its next decode step; a long prefill cannot be interrupted).
@@ -1208,7 +1190,11 @@ public final class AIConversionHook: Sendable {
       let (events, sink) = AsyncStream<Event>.makeStream()
       let work = Task.detached {
         do {
-          _ = try await augmenter.convert(reading: reading, context: context, maxResults: settings.candidateCount)
+          // Again if the dictionary changed right after the result was there: it was dropped.
+          for _ in 0..<3 {
+            _ = try await augmenter.convert(reading: reading, context: context, maxResults: settings.candidateCount)
+            if augmenter.readyResult(reading: reading, context: context, maxResults: 1) != nil { break }
+          }
           sink.yield(.done(nil))
         } catch {
           sink.yield(.done("\(error)"))

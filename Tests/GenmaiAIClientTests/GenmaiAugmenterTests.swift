@@ -28,7 +28,7 @@ enum ModelPaths {
 /// One loaded augmenter shared by the tests (the model is 0.6-1.2 GB).
 enum SharedAugmenter {
   static let settings = AIConversionSettings(
-    enabled: true, timeoutMilliseconds: 5000, modelDirectory: ModelPaths.modelDirectory?.path)
+    enabled: true, modelDirectory: ModelPaths.modelDirectory?.path)
   static let augmenter: GenmaiAugmenter = {
     let a = GenmaiAugmenter()
     a.configure(settings)
@@ -46,6 +46,26 @@ struct GenmaiAugmenterTests {
     #expect(texts.first == "今日は早めに帰ります")
     #expect(texts.count <= 3)
     #expect(Set(texts).count == texts.count)
+  }
+
+  /// The dictionary arrives or changes (startup, a word learned) while a composition is being converted: the
+  /// conversion starts again and whoever waits for it gets the result.
+  @Test func dictionaryChangeKeepsTheConversionInFlight() async throws {
+    let a = SharedAugmenter.augmenter
+    await a.waitUntilLoaded()
+    let shown = "はしをわたりはじめたひと"
+    a.prepare(reading: shown, context: "")
+    let update = try #require(a.resultUpdate(reading: shown, context: ""))
+    a.invalidateDictionaryResults()
+    #expect(await update.value)
+    #expect(a.readyResult(reading: shown, context: "", maxResults: 1)?.isEmpty == false)
+
+    let converted = "はしをわたりおわったひと"
+    a.prepare(reading: converted, context: "")
+    async let texts = a.convert(reading: converted, context: "", maxResults: 1)
+    a.invalidateDictionaryResults()
+    #expect(try await texts.isEmpty == false)
+    #expect(a.readyResult(reading: converted, context: "", maxResults: 1)?.isEmpty == false)
   }
 
   @Test func dictionaryReloadDropsReadyResults() async throws {
@@ -81,8 +101,8 @@ struct GenmaiAugmenterTests {
   }
 
   /// `resultUpdate` (the suggestion window refresh): a task while the speculation of the reading is in flight
-  /// that reports the new result; after the exact refinement nothing is in flight any more.
-  @Test func resultUpdateFollowsTheSpeculation() async throws {
+  /// that reports the completed conversion shared with the conversion key.
+  @Test func resultUpdatePublishesOneFullConversion() async throws {
     let a = SharedAugmenter.augmenter
     await a.waitUntilLoaded()
     let reading = "はしをわたりはじめた"
@@ -92,11 +112,8 @@ struct GenmaiAugmenterTests {
     let update = try #require(a.resultUpdate(reading: reading, context: context))
     #expect(await update.value)
     #expect(a.readyResult(reading: reading, context: context, maxResults: 1) != nil)
-    #expect(a.resultInfo(reading: reading, context: context)?.exact == false)
     #expect(a.resultUpdate(reading: "べつのよみ", context: context) == nil)
-    // the refinement after the pause
-    await a.waitForPreparation(speculation: true)
-    #expect(a.resultInfo(reading: reading, context: context)?.exact == true)
+    #expect(a.resultInfo(reading: reading, context: context)?.latency != nil)
     #expect(a.resultUpdate(reading: reading, context: context) == nil)
   }
 
@@ -143,8 +160,6 @@ struct GenmaiAugmenterTests {
     // now cached
     #expect(try await a.convert(reading: reading, context: "", maxResults: 5) == texts)
     #expect(a.lastConvertSource == .ready)
-    // let the delayed refine finish before the test ends
-    await a.waitForPreparation(speculation: true)
   }
 
   @Test func cancelledConversionDoesNotHang() async throws {
@@ -228,10 +243,10 @@ extension GenmaiAugmenterTests {
     }
   }
 
-  /// Check every refresh, including any intermediate result before SPACE.
+  /// At most one refresh for each composition before SPACE.
   @MainActor
   @Test(.enabled(if: ModelPaths.ossDataAvailable))
-  func typingKeepsReadableSuggestionsDuringDraftVerification() async throws {
+  func typingKeepsReadableSuggestionsAfterConversion() async throws {
     await SystemUtil.withTempUserProfile { _ in
       await ConfigHandler.withScopedHandlerForTesting {
         await CharacterFormManager.withScopedManagerForTesting {
@@ -248,10 +263,16 @@ extension GenmaiAugmenterTests {
             key.keyString = String(kana)
             key.mode = .hiragana
             var result = client.sendKey(key)
+            var refreshes = 0
             while let output = result {
               let top = output.candidateWindow.candidate.first?.value ?? ""
               #expect(!top.hasPrefix("四") && !top.hasPrefix("丁し"), "Reading: \(reading), top: \(top)")
               guard let update = hook.suggestionUpdate(), await update.value else { break }
+              refreshes += 1
+              guard refreshes == 1 else {
+                Issue.record("Repeated refresh")
+                break
+              }
               var refresh = SessionCommand()
               refresh.type = .moveCursor
               refresh.cursorPosition = output.preedit.cursor
@@ -282,6 +303,8 @@ extension GenmaiAugmenterTests {
 
           var space = KeyEvent()
           space.specialKey = .space
+          // the dictionary's say belongs to the result expected (`dictionaryChangeKeepsTheConversionInFlight`)
+          await hook.waitForReadingCheck()
           sendRomaji(client, "hashiwowatarihajimeta")
           // like the input controller: the result in flight is awaited before SPACE is evaluated
           let converted = await hook.sendKey(space, via: client)

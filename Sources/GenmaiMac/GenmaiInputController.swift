@@ -49,7 +49,7 @@ let kDoubleTapInterval: TimeInterval = 0.5
 
 let kMaxSurroundingLength = 20
 /// Not in Mozc: the surrounding text length read for the AI conversion's left context.
-let kMaxAISurroundingLength = 500
+let kMaxAISurroundingLength = AIConversionHook.maxContextLength
 // In some apllications when the client's text length is large, getting the
 // surrounding text takes too much time. So we set this limitation.
 let kGetSurroundingTextClientLengthLimit = 1000
@@ -202,6 +202,9 @@ public final class GenmaiInputController: ControllerCallback {
 
   /// Incremented by every `processOutput`: an AI suggestion refresh scheduled before is stale.
   private var outputGeneration = 0
+  private var displayedGeneration = 0
+  /// The converter's last answer. The candidate window may still show the one before (`presentCandidates`).
+  private var latestOutput = Output()
   /// The pending AI suggestion refresh (tests).
   private var pendingSuggestionRefresh: Task<Void, Never>?
 
@@ -301,6 +304,7 @@ public final class GenmaiInputController: ControllerCallback {
   public func deactivateServer(_ sender: (any TextInputClient)?) {
     flushQueuedKeys()
     typingLog?.focus(clientBundle, active: false)
+    outputGeneration += 1
     var clearCommand = RendererCommand()
     clearCommand.type = .update
     clearCommand.visible = false
@@ -386,6 +390,7 @@ public final class GenmaiInputController: ControllerCallback {
       }
       if composedString.length > 0 {
         updateComposedString(nil)
+        latestOutput = Output()
         clearCandidates()
       }
       mode = .direct
@@ -599,7 +604,6 @@ public final class GenmaiInputController: ControllerCallback {
     }
     if let last {
       processOutput(last, client: sender)
-      scheduleAISuggestionRefresh(last, client: sender)
     }
     if composedString.length == 0 {
       // nothing was composed: the text stays as it is
@@ -639,6 +643,7 @@ public final class GenmaiInputController: ControllerCallback {
       return
     }
     outputGeneration += 1
+    latestOutput = output
 
     if output.hasURL, let url = URL(string: output.url) {
       openLink(url)
@@ -685,7 +690,7 @@ public final class GenmaiInputController: ControllerCallback {
       }
     }
     updateComposedString(output.preedit, live: composing ? liveConversion(for: output) : nil)
-    updateCandidates(output)
+    presentCandidates(output, client: sender)
 
     if output.hasMode {
       var newMode = output.mode
@@ -786,12 +791,14 @@ public final class GenmaiInputController: ControllerCallback {
     var command = SessionCommand()
     command.type = .submit
     _ = genmaiClient.sendCommand(command)
+    latestOutput = Output()
     clearCandidates()
     updateComposedString(nil)
   }
 
   /// Clears all candidate data in |candidates_|.
   public func clearCandidates() {
+    outputGeneration += 1
     rendererCommand.type = .update
     rendererCommand.visible = false
     rendererCommand.clearOutput()
@@ -808,6 +815,7 @@ public final class GenmaiInputController: ControllerCallback {
 
   func delayedUpdateCandidates() {
     guard let renderer else { return }
+    displayedGeneration = outputGeneration
 
     // If there is no candidate, the candidate window is closed.
     if rendererCommand.output.candidateWindow.candidate.isEmpty {
@@ -878,8 +886,10 @@ public final class GenmaiInputController: ControllerCallback {
     // Runs delayedUpdateCandidates in the next event loop.
     // This is because some applications like Google Docs with Chrome returns
     // incorrect cursor position if we call attributesForCharacterIndex here.
+    let generation = outputGeneration
     let task = Task { @MainActor [weak self] () -> Void in
-      self?.delayedUpdateCandidates()
+      guard let self, self.outputGeneration == generation else { return }
+      self.delayedUpdateCandidates()
     }
     pendingCandidateUpdates.append(task)
   }
@@ -1065,7 +1075,6 @@ public final class GenmaiInputController: ControllerCallback {
       keyEvent.hasSpecialKey && keyEvent.specialKey == .escape && keyEvent.modifierKeys.isEmpty
     processOutput(output, client: sender)
     restoresRetypedText = false
-    scheduleAISuggestionRefresh(output, client: sender)
     return output.consumed
   }
 
@@ -1122,7 +1131,7 @@ public final class GenmaiInputController: ControllerCallback {
 
   /// Live conversion applies to the composition on screen (shown converted or not yet).
   private var isLiveComposition: Bool {
-    !liveSuppressed && aiLiveConversionEnabled?() == true && Self.isPlainComposition(rendererCommand.output)
+    !liveSuppressed && aiLiveConversionEnabled?() == true && Self.isPlainComposition(latestOutput)
   }
 
   /// The live conversion to show for `output`; nil: its composition as it is.
@@ -1139,15 +1148,14 @@ public final class GenmaiInputController: ControllerCallback {
     if Self.isLiveCommitKey(key) {
       guard isLiveComposition else { return false }
       // An AI result that arrived since the last output (the wait before this key, or a refresh not run yet).
-      requestSuggestionAgain(rendererCommand.output.preedit, client: sender)
+      requestSuggestionAgain(latestOutput, client: sender)
       guard let liveText else { return false }  // nothing converted: Mozc commits the kana
       commitLiveConversion(liveText, client: sender)
       return true
     }
     if key.hasSpecialKey, key.specialKey == .escape, key.modifierKeys.isEmpty, !key.hasKeyCode, liveText != nil {
       liveSuppressed = true
-      outputGeneration += 1
-      updateComposedString(rendererCommand.output.preedit)
+      updateComposedString(latestOutput.preedit)
       return true
     }
     return false
@@ -1158,7 +1166,7 @@ public final class GenmaiInputController: ControllerCallback {
   /// keystrokes did not arrive in time, or romaji is pending after it) the text is inserted as shown and Mozc's
   /// composition is reverted.
   private func commitLiveConversion(_ text: String, client sender: (any TextInputClient)?) {
-    let shown = rendererCommand.output
+    let shown = latestOutput
     if shown.hasCandidateWindow, shown.candidateWindow.category == .suggestion,
       let candidate = shown.candidateWindow.candidate.first(where: { $0.value == text })
     {
@@ -1177,7 +1185,7 @@ public final class GenmaiInputController: ControllerCallback {
     if let output = genmaiClient.sendCommand(command), output.consumed {
       processOutput(output, client: sender)
     } else {
-      outputGeneration += 1
+      latestOutput = Output()
       clearCandidates()
       updateComposedString(nil)
     }
@@ -1205,57 +1213,69 @@ public final class GenmaiInputController: ControllerCallback {
     Self.canRefreshSuggestion(output) || (aiLiveConversionEnabled?() == true && Self.isPlainComposition(output))
   }
 
-  private func scheduleAISuggestionRefresh(_ output: Output, client sender: (any TextInputClient)?) {
-    guard let aiSuggestionUpdate, canRefresh(output), let update = aiSuggestionUpdate() else {
+  private func presentCandidates(_ output: Output, client sender: (any TextInputClient)?) {
+    guard canRefresh(output), let update = aiSuggestionUpdate?() else {
+      updateCandidates(output)
       return
+    }
+    // Keep the last rendered suggestion in place until its replacement is ready.
+    // Conversion windows belong to a different interaction and must close.
+    let hasSuggestions = Self.canRefreshSuggestion(output)
+    if !hasSuggestions {
+      updateCandidates(output)  // live conversion: only the text will change
+    } else if rendererCommand.visible && rendererCommand.output.candidateWindow.category != .suggestion {
+      clearCandidates()
     }
     let generation = outputGeneration
-    let preedit = output.preedit
     pendingSuggestionRefresh = Task { [weak self] in
-      guard await update.value else { return }
-      self?.refreshAISuggestion(generation, preedit: preedit, client: sender)
+      let changed = await update.value
+      guard let self, generation == self.outputGeneration, self.queuedKeys.isEmpty else { return }
+      guard changed else {
+        if hasSuggestions { self.updateCandidates(output) }
+        return
+      }
+      if let refreshed = self.requestSuggestionAgain(output, client: sender) {
+        self.refreshAfterSearch(refreshed, client: sender)
+      }
     }
   }
 
-  private func refreshAISuggestion(
-    _ generation: Int, preedit: Genmai_Commands_Preedit, client sender: (any TextInputClient)?
-  ) {
-    // Stale: another output since (keys, commands, conversion), keys waiting for the AI, the window replaced.
-    guard generation == outputGeneration, queuedKeys.isEmpty, rendererCommand.output.preedit == preedit,
-      canRefresh(rendererCommand.output)
-    else {
-      return
-    }
-    guard let output = requestSuggestionAgain(preedit, client: sender) else { return }
-    // The exact (refined) conversion may still replace the fast one after a typing pause.
-    scheduleAISuggestionRefresh(output, client: sender)
-  }
-
-  /// Re-requests the suggestion of the unchanged composition `preedit` (MOVE_CURSOR to its cursor position) and
-  /// shows what changed: the candidate window and, with live conversion, the text. nil when Mozc did not answer
-  /// with the same composition (whatever it answered is shown).
+  /// Asks for the suggestion of the unchanged composition in `shown` again (MOVE_CURSOR to its cursor position) and
+  /// shows the answer: the candidate window and, with live conversion, the text. nil when Mozc did not answer with
+  /// the same composition (whatever it answered is shown).
   @discardableResult
-  private func requestSuggestionAgain(
-    _ preedit: Genmai_Commands_Preedit, client sender: (any TextInputClient)?
-  ) -> Output? {
+  private func requestSuggestionAgain(_ shown: Output, client sender: (any TextInputClient)?) -> Output? {
     var command = SessionCommand()
     command.type = .moveCursor
-    command.cursorPosition = preedit.cursor
-    guard let output = genmaiClient.sendCommand(command) else { return nil }
-    guard output.consumed, !output.hasResult, output.preedit == preedit else {
-      // Not expected (the composition is unchanged): show whatever Mozc answered.
+    command.cursorPosition = shown.preedit.cursor
+    guard let output = genmaiClient.sendCommand(command), output.consumed else {
+      updateCandidates(shown)
+      return nil
+    }
+    if output.hasResult || output.preedit != shown.preedit {
       processOutput(output, client: sender)
       return nil
     }
-    outputGeneration += 1
+    latestOutput = output
     let live = liveConversion(for: output)
     if live != liveText {
       updateComposedString(output.preedit, live: live)
     }
-    if output.candidateWindow != rendererCommand.output.candidateWindow {
+    if displayedGeneration != outputGeneration || output.candidateWindow != rendererCommand.output.candidateWindow {
+      outputGeneration += 1
       updateCandidates(output)
     }
     return output
+  }
+
+  /// The conversion is on screen; the search for a typing error may still replace it after a typing pause.
+  private func refreshAfterSearch(_ output: Output, client sender: (any TextInputClient)?) {
+    guard canRefresh(output), let update = aiSuggestionUpdate?() else { return }
+    let generation = outputGeneration
+    pendingSuggestionRefresh = Task { [weak self] in
+      guard await update.value, let self, generation == self.outputGeneration, self.queuedKeys.isEmpty else { return }
+      self.requestSuggestionAgain(output, client: sender)
+    }
   }
 
   /// Waits for the scheduled AI suggestion refreshes (tests).
@@ -1309,6 +1329,10 @@ public final class GenmaiInputController: ControllerCallback {
   // MARK: - ControllerCallback
 
   public func sendCommand(_ command: SessionCommand) {
+    // Candidate IDs belong to the composition that produced the displayed rows.
+    if command.type == .selectCandidate && (displayedGeneration != outputGeneration || !queuedKeys.isEmpty) {
+      return
+    }
     flushQueuedKeys()
     guard let output = genmaiClient.sendCommand(command) else {
       return
