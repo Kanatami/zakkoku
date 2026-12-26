@@ -1,95 +1,157 @@
-# Genmai
+# Genmai ライブ変換版
 
-Genmai (玄米) is a Japanese input method for macOS and a keyboard for iOS. It converts kana to kanji
-on your device using a Swift port of [Mozc](https://github.com/google/mozc). The included dictionary
-works offline, with no model download or account required.
+macOS 用の日本語入力 [Genmai](https://github.com/subdiox/genmai-ime) 1.2.3 に、ライブ変換などを足した個人用の改良版です。
+変換は Mac の中だけで行い、打った文字を外部へ送りません。
 
-Optional **AI conversion** uses the text before the cursor and entries in your dictionary to suggest
-a conversion for the whole sentence. For example, the surrounding text can help Genmai choose between
-記者 and 汽車 for きしゃ. You can still select another candidate or register your own words.
+変換エンジンは [Mozc](https://github.com/google/mozc) を Swift へ移植したものです。文全体の変換には、Neural Engine で動く
+[genmai-90M](https://huggingface.co/subdiox/genmai-90M) を使います。
 
-## Install on macOS
+## 元の Genmai に足した機能
 
-Requires an Apple silicon Mac running macOS 15 or later.
+| 機能 | 内容 |
+|:---|:---|
+| ライブ変換 | 打っている文を、その場で変換して表示します |
+| 打ち間違いの修正 | キーを1つ打ち間違えた読みを、正しい読みとして変換します |
+| 選び直しの学習 | 選び直した変換を覚え、次から優先します |
+| スペースで予測候補を選択 | 変換候補の2番目以降に、直前まで出ていた予測候補を並べます |
+| ローマ字の打ち直し | 英字入力のまま打ったローマ字を、日本語に変換し直します |
+| 履歴の取り込み | Google 日本語入力と macOS 標準の日本語入力が覚えた語を取り込みます |
+| 入力の記録 | 打ったキー、消した字、確定した文を Mac の中に保存します |
 
-1. Download [Genmai.pkg](https://github.com/subdiox/genmai-ime/releases/latest/download/Genmai.pkg)
-   from the [latest release](https://github.com/subdiox/genmai-ime/releases/latest) and open it.
-   The package is signed with Developer ID and notarized by Apple.
-2. Choose **Install for me only** or install for all users with administrator access.
-3. Log out and back in, then choose **Hiragana (Genmai)** from the input menu in the menu bar.
+## 使い方
 
-If Genmai is missing from the menu, open **System Settings → Keyboard**. Click **Edit…** next to
-**Input Sources**, then **+ → Japanese → Genmai**.
+| キー | 動作 |
+|:---|:---|
+| Return | 表示されている変換を確定 |
+| Esc | かなの表示に戻す。もう一度押すと入力を取り消す |
+| スペース | 打ったとおりの読みを変換し、候補を表示 |
+| Tab、↓ | 予測候補を選択 |
+| Ctrl+Shift+R | カーソル直前または選択範囲のローマ字を日本語に変換 |
 
-Select Genmai and open its settings from the input menu to change key bindings, suggestions or conversion behavior.
+### 打ち間違いの修正
 
-## Enable AI conversion
+「はぴょうした」と打つと「発表した」と表示します。次の場合は直りません。
 
-AI conversion is off by default. To try it on Mac, open **Genmai Settings → AI**.
+- 最後の1文字を打ち間違えて、そのまま確定したとき
+- 末尾に英字が残っているとき
+- 隣り合う2か所以上を打ち間違えたとき
+- 読みが40文字を超えるとき
 
-1. Click **Download** to get the [Core ML model](https://huggingface.co/subdiox/genmai-90M) from Hugging Face.
-   If you already have a model and **Update** appears, click it to get the latest compatible version.
-2. Wait for setup to finish. **Use AI conversion** turns on automatically after the first download.
-   Updating an installed model preserves your choice.
+## インストール
 
-Genmai prepares candidates while you type. If the AI result is still pending when you press Space,
-Genmai waits up to **30 ms** by default, then uses the dictionary result. Set **Maximum wait at the
-conversion key** to **0 ms** to use only AI results available when you press Space.
+Apple シリコンの Mac と Xcode 26 以降が必要です。元の Genmai は macOS 15 以降に対応しています。
+この改良版の動作は macOS 27 で確認しています。
 
-The app and model update separately. If you upgraded from Genmai 1.1, update the model in the AI pane
-to use the faster decoder introduced in [1.2](https://github.com/subdiox/genmai-ime/releases/tag/v1.2.0).
+1. リポジトリを取得し、アプリを作ります。辞書は自動でダウンロードされます。
 
-## Benchmarks
+   ```sh
+   git clone https://github.com/Kanatami/genmai-ime.git
+   cd genmai-ime
+   git submodule update --init --depth 1
+   Tools/make_ime_bundle.sh
+   ```
 
-Genmai 1.2.0 on an Apple M4 Pro. Top-1 accuracy is the share of readings where the first candidate
-matched an accepted answer. Both datasets were used during development.
+2. アプリを入れ替えて起動します。
 
-| Benchmark | AI | Top-1 accuracy | Median | P95 | Peak memory |
-|:---|:---:|---:|---:|---:|---:|
-| [AJIMEE](https://github.com/azooKey/AJIMEE-Bench) · JWTD_v2/v1 | Off | 57.0% (114/200) | 7.64 ms | 35.86 ms | 16.6 MiB |
-| AJIMEE | On | **96.0%** (192/200) | 17.71 ms | 92.35 ms | 83.6 MiB |
-| [HardBench](https://github.com/fangquinlan/KanaKanji-HardBench) · AFH-400 v3.3 | Off | 29.5% (118/400) | 1.18 ms | 2.83 ms | 12.9 MiB |
-| HardBench | On | **76.25%** (305/400) | 13.15 ms | 25.20 ms | 37.2 MiB |
+   ```sh
+   pkill -x GenmaiIME
+   rm -rf ~/Library/Input\ Methods/Genmai.app
+   cp -R build/Genmai.app ~/Library/Input\ Methods/
+   open -g ~/Library/Input\ Methods/Genmai.app
+   ```
 
-**Timing differs by mode.** AI off measures the time from pressing Space to receiving candidates.
-AI on measures a full conversion after warm-up, much of which can run while you type.
-The two timings are not directly comparable.
+3. 入力ソースを ABC と Genmai の「ひらがな」に切り替えます。Google 日本語入力へ戻すときは `use-google.sh` を使います。
 
-Values are medians of three runs. Peak memory covers the CLI process and excludes external services
-such as Core ML. See [measurement details](DEVELOPMENT.md#conversion-benchmarks).
+   ```sh
+   Tools/input-source/use-genmai.sh
+   ```
 
-## Privacy and learning
+4. Genmai の設定の「AI」で「ダウンロード」を押し、モデルを入れます。続けて「入力中に自動で変換する（ライブ変換）」をオンにします。
 
-Conversion runs locally. Genmai does not send your keystrokes or the surrounding text to a server.
-It connects to GitHub for app updates and Hugging Face for model updates and downloads.
+> [!WARNING]
+> アップデートの知らせから元の Genmai の新しい版を入れると、この改良版は上書きされ、足した機能が使えなくなります。
 
-On Mac, open **Settings → Conversion** to control learning or clear personalization data.
-**Settings → Privacy → Secret mode** lets you temporarily disable learning, history-based suggestions and the user dictionary.
+## 設定
 
-## Updates and removal on macOS
+設定画面にない項目は `~/Library/Application Support/Genmai/ai_conversion.json` に書きます。
 
-- **Settings → Updates** lets you check for new versions and manage automatic update checks.
-- **Settings → General → Uninstall Genmai…** lets you choose which settings, dictionaries, learning data
-  and model files to remove.
+| 項目 | 既定値 | 内容 |
+|:---|:---|:---|
+| `live_conversion` | `false` | ライブ変換 |
+| `learn_choices` | `true` | 選び直しの学習 |
+| `typo_correction` | `true` | 打ち間違いの修正 |
+| `suggestions_in_conversion` | `true` | スペースで予測候補を選択 |
+| `typing_log` | `false` | Genmai で打った内容の記録 |
+| `refine_delay_ms` | `50` | 打鍵が止まってから精密な変換を始めるまでの時間 |
+| `live_commit_wait_ms` | `600` | Return を押したときに変換結果を待つ時間の上限 |
 
-## iOS keyboard
+## 履歴の取り込み
 
-The iOS app and keyboard extension require iOS 18 or later. [Build and install the app with Xcode](DEVELOPMENT.md#ios),
-then go to **Settings → General → Keyboard → Keyboards → Add New Keyboard…** and choose **Genmai**.
-Choose a 12-key layout with flick or toggle input, or use QWERTY romaji.
+Genmai を止めてから取り込みます。繰り返しても重複しません。`--dry-run` を付けると、書き込まずに件数だけを表示します。
 
-Enable **Allow Full Access** for Genmai to share settings, the user dictionary and the downloaded model
-with the keyboard, keep learned conversions and enable haptics. Manage the model in the Genmai app’s AI settings.
+```sh
+swift build -c release --product genmai-cli
+Tools/export_apple_ime_learning.py > /tmp/apple-words.tsv
+pkill -x GenmaiIME
+.build/release/genmai-cli import-history \
+  --mozc-profile "$HOME/Library/Application Support/Google/JapaneseInput" \
+  --tsv /tmp/apple-words.tsv
+rm /tmp/apple-words.tsv
+open -g ~/Library/Input\ Methods/Genmai.app
+```
 
-## Development and credits
+## 入力の記録
 
-See the [development guide](DEVELOPMENT.md) for building from source, running tests and evaluating conversion.
+記録は2種類あり、`~/Library/Application Support/Genmai/typing-log/` に日ごとに保存します。
 
-Genmai is released under the [BSD 3-Clause License](LICENSE). Its conversion engine, data generators and
-parts of the interface are based on [Mozc](https://github.com/google/mozc). Genmai is independent of Google.
+- `ime-日付.jsonl`: Genmai で打ったキー、かなの変化、表示、候補、確定、取り消し。`typing_log` を `true` にすると始まります。
+- `keys-日付.jsonl`: ABC を含む、Mac 全体で打ったキー。次の手順で記録アプリを入れると始まります。
 
-The [dictionary](https://huggingface.co/datasets/subdiox/genmai-dictionary) includes data from IPAdic,
-the [Japanese usage dictionary](https://github.com/hiroyuki-komatsu/japanese-usage-dictionary), Japan Post
-and [SudachiDict](https://github.com/WorksApplications/SudachiDict). See the [third-party notices](DEVELOPMENT.md#third-party-notices)
-and bundled credits for details. The [AI model](https://huggingface.co/subdiox/genmai-90M) is distributed
-separately under CC BY-SA 4.0.
+```sh
+Tools/typing-recorder/install.sh
+open ~/Applications/GenmaiTypingRecorder.app --args --request
+```
+
+2つ目のコマンドのあと、システム設定の「プライバシーとセキュリティ」→「入力監視」で GenmaiTypingRecorder をオンにします。
+
+| コマンド | 動作 |
+|:---|:---|
+| `Tools/typing-recorder/show.py --fixes` | 今日の打ち直し、取り消し、確定を時刻順に表示 |
+| `Tools/typing-recorder/install.sh --stop` | Mac 全体の記録を停止 |
+| `Tools/typing-recorder/install.sh --start` | 記録を再開 |
+| `Tools/typing-recorder/install.sh --remove` | 記録アプリを削除。記録は残る |
+
+> [!CAUTION]
+> 記録は暗号化していません。macOS のパスワード欄は記録されませんが、普通の入力欄やターミナルで打ったパスワードや
+> API キーは残ることがあります。記録したファイルをこのリポジトリに入れないでください。
+
+## 測定結果
+
+M2 Pro で、1文字 120 ミリ秒の速さで打つ操作を再現して測りました。問題集は
+[AJIMEE](https://github.com/azooKey/AJIMEE-Bench) と
+[HardBench](https://github.com/fangquinlan/KanaKanji-HardBench) です。どちらも元の Genmai の開発に使われています。
+
+| 測ったもの | 正解 |
+|:---|---:|
+| AJIMEE、最後の文字の 0.7 秒後に確定 | 192 / 200 |
+| HardBench、最後の文字の直後に確定 | 305 / 400 |
+| 打ち間違いを1か所入れた文、直後に確定 | 53 / 100 |
+| 同じ文、修正をオフにした場合 | 0 / 100 |
+
+AJIMEE と HardBench は、打ち間違いの修正を足す前の値です。正しく打った100文では、修正のオンとオフで結果は同じでした。
+消費電力は測っていません。測定の詳細と採用しなかった案は [CLAUDE.md](CLAUDE.md) にあります。
+
+## 開発
+
+- `live-conversion` が改良版、`main` が元の Genmai のブランチです。
+- ビルド、テスト、評価の手順は [DEVELOPMENT.md](DEVELOPMENT.md) にあります。
+- iOS 用のキーボードも元のまま入っていますが、この改良版では動作を確認していません。
+
+## ライセンス
+
+元の Genmai と同じ [BSD 3-Clause License](LICENSE) です。元の Genmai は subdiox 氏、Mozc は Google の著作物です。
+この改良版は、どちらの公式な配布物でもありません。
+
+辞書は IPAdic、[日本語用法辞書](https://github.com/hiroyuki-komatsu/japanese-usage-dictionary)、日本郵便、
+[SudachiDict](https://github.com/WorksApplications/SudachiDict) のデータを含みます。モデルは CC BY-SA 4.0 で別に配布されています。
+詳しくは [第三者の著作物の表示](DEVELOPMENT.md#third-party-notices)にあります。

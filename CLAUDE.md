@@ -292,7 +292,7 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
     2113 beginnings were changed at the threshold 12. The model's own first text reads as the reading meant for
     only 28 of the 400 (that was the first idea: offer what the reading check drops).
   - *Typed in real time (`genmai-cli live-eval`, 120 ms per kana, Enter right after the last kana, the first 100
-    items of each set):* readings with an error: 53 right (2 of 100 without the correction; the fragments are
+    items of each set):* readings with an error: 53 right (0 of 100 without the correction; the fragments are
     short, so many errors are in the last kana, and a letter left at the end is not part of the reading), Enter
     waits median 260 / p90 367 ms. Readings typed correctly: the same 100 texts with and without the correction (89
     right), Enter waits median 148 / p90 233 ms (131 / 236 without; the search takes 8 + 26 ms for 14 kana and

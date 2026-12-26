@@ -12,7 +12,7 @@ git submodule update --init --depth 1
 
 Run `Tools/make_ime_bundle.sh` to download the pinned dictionary, build `build/Genmai.app` and run its
 conversion self-test. Run `Tools/make_installer_pkg.sh` for a local `build/Genmai.pkg`. The local package
-is unsigned by default. See the [installation instructions](README.md#install-on-macos).
+is unsigned by default. See the [installation instructions](README.md#インストール).
 
 ## iOS
 
@@ -41,7 +41,7 @@ a missing model are skipped. [PORTING_STATUS.md](PORTING_STATUS.md) tracks the M
 
 ## Conversion benchmarks
 
-The [README measurements](README.md#benchmarks) use
+The [measurements of Genmai](https://github.com/subdiox/genmai-ime/blob/v1.2.3/README.md#benchmarks) use
 [AJIMEE JWTD_v2/v1](https://github.com/azooKey/AJIMEE-Bench/tree/401666cd56d1a570c2021798b64b6da4396bfd45)
 and [HardBench AFH-400 v3.3](https://github.com/fangquinlan/KanaKanji-HardBench/tree/96882e6c387896dd483a357708d6e779126ad0f1).
 Supply one dataset per process. Use a JSON array with a hiragana `query`, an `answer` array of accepted
