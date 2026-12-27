@@ -120,6 +120,11 @@ public struct MixedInputLattice: Sendable {
     public var japaneseFirstLength = 2
     public var unknownWeight = -1.0
     public var singleLetterCost = 1500
+    /// The cost of a kana no dictionary word covers (a reading the dictionary does not know is still Japanese).
+    public var gapCost = 6000
+    /// Words the user wants as typed (lowercase): English at this cost wherever they fit.
+    public var registered: Set<String> = []
+    public var registeredCost = 3000
     public init() {}
   }
 
@@ -172,8 +177,10 @@ public struct MixedInputLattice: Sendable {
     return spans + segmentRun(run)
   }
 
-  private func segmentRun(_ keys: String) -> [Span] {
-    let k = Array(keys.lowercased())
+  private func segmentRun(_ typed: String) -> [Span] {
+    // a capital letter is typed on purpose: it is not part of a reading
+    let capital = typed.map(\.isUppercase)
+    let k = Array(typed.lowercased())
     let n = k.count
     guard n > 0 else { return [] }
     let noun = scorer.generalNounID
@@ -186,7 +193,9 @@ public struct MixedInputLattice: Sendable {
       var kana: [Character] = []
       var ends: [Int] = []
       var position = i
-      while position < n, kana.count < Self.maxKana, let mora = table.mora(at: position, in: k) {
+      while position < n, kana.count < Self.maxKana, let mora = table.mora(at: position, in: k),
+        !capital[position..<position + mora.length].contains(true)
+      {
         // ー prolongs a kana: no reading starts with it
         if kana.isEmpty, mora.kana.first == "ー" { break }
         position += mora.length
@@ -215,6 +224,14 @@ public struct MixedInputLattice: Sendable {
           best[to][state] = (cost, Back(from: i, state: previous.state, kana: String(kana[..<w.keyLength])))
         }
       }
+      // a kana no word covers, as itself (keeps the right id: a gap, not a word)
+      if let first = ends.first(where: { $0 > 0 }), let length = ends.firstIndex(of: first) {
+        for (state, c) in states where !state.english {
+          let cost = c.cost + tuning.gapCost * (length + 1)
+          if let old = best[first][state], old.cost <= cost { continue }
+          best[first][state] = (cost, Back(from: i, state: state, kana: String(kana[...length])))
+        }
+      }
       // an English word does not follow another one without a space
       guard let previous = cheapest(to: noun, from: { !$0.english }) else { continue }
       let readable = Set(ends)
@@ -222,15 +239,17 @@ public struct MixedInputLattice: Sendable {
       while end <= min(n, i + Self.maxWordKeys), k[end - 1].isLetter {
         defer { end += 1 }
         let word = String(k[i..<end])
-        if readable.contains(end),
+        let isRegistered = tuning.registered.contains(word)
+        let typedOnPurpose = capital[i..<end].contains(true)
+        if readable.contains(end), !isRegistered, !typedOnPurpose,
           word.count <= tuning.japaneseFirstLength || (english.zipf(word) ?? -1) < tuning.minZipf
         {
           continue
         }
         let ln = english.logProbability(word, unknownWeight: tuning.unknownWeight)
-        let cost =
-          previous.cost + Int(-AIDictionaryScorer.costPerNat * ln * tuning.weight) + tuning.offset
-          + (word.count == 1 ? tuning.singleLetterCost : 0)
+        var cost = Int(-AIDictionaryScorer.costPerNat * ln * tuning.weight) + tuning.offset
+        if isRegistered { cost = min(cost, tuning.registeredCost) }
+        cost += previous.cost + (word.count == 1 ? tuning.singleLetterCost : 0)
         let state = State(rid: noun, english: true)
         if let old = best[end][state], old.cost <= cost { continue }
         best[end][state] = (cost, Back(from: i, state: previous.state, kana: ""))
@@ -242,12 +261,13 @@ public struct MixedInputLattice: Sendable {
       })?.key
     else {
       // keys no arc reads (a symbol): as typed
-      return [Span(english: true, keys: String(k), kana: "")]
+      return [Span(english: true, keys: typed, kana: "")]
     }
     var spans: [Span] = []
     var position = n
     while position > 0, let back = best[position][state]?.back {
-      let piece = Span(english: state.english, keys: String(k[back.from..<position]), kana: back.kana)
+      let piece = Span(
+        english: state.english, keys: String(Array(typed)[back.from..<position]), kana: back.kana)
       if let last = spans.last, !last.english, !piece.english {
         spans[spans.count - 1] = Span(english: false, keys: piece.keys + last.keys, kana: piece.kana + last.kana)
       } else {

@@ -40,6 +40,8 @@ func runMixedEval(_ arguments: [String]) {
   let zipfs = numbers("--min-zipf", standard.minZipf)
   let unknowns = numbers("--unknown-weight", standard.unknownWeight)
   let showErrors = flag("--errors")
+  let gaps = numbers("--gap-cost", Double(standard.gapCost))
+  let registered = option("--registered")
   let out = option("--out")
   guard let frequencyPath = option("--english-frequency"), !args.isEmpty else {
     fail("usage: genmai-cli mixed-eval --english-frequency FILE [--weight W,...] [--offset N,...] [--min-zipf Z,...] [--unknown-weight W,...] [--errors] [--out FILE] <set.json>...")
@@ -55,6 +57,9 @@ func runMixedEval(_ arguments: [String]) {
   var lattice = MixedInputLattice(
     scorer: scorer, table: RomajiTable(tsv: text(romajiPath)),
     english: EnglishWordModel(frequencies: text(frequencyPath), spellings: text(wordsPath)))
+  if let registered { lattice.tuning.registered = Set(text(registered).split(whereSeparator: \.isNewline).map { $0.lowercased() }) }
+  lattice.tuning.gapCost = Int(gaps[0])
+  if let cost = option("--registered-cost").flatMap(Int.init) { lattice.tuning.registeredCost = cost }
   struct Item: Decodable {
     var keys: String
     var labels: String
