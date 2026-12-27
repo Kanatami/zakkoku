@@ -260,6 +260,7 @@ open class GenmaiImkInputController: IMKInputController {
       core.aiLiveConversionEnabled = { [weak aiHook] in aiHook?.isLiveConversionEnabled ?? false }
       core.aiLiveCommitGate = { [weak aiHook] in aiHook?.liveCommitWait() }
       core.aiLiveCommit = { [weak aiHook] text in aiHook?.noteLiveCommit(text) }
+      core.aiMixed = aiHook
       core.typingLog = TypingLog(isEnabled: { [weak aiHook] in aiHook?.settings.typingLog ?? false })
     }
     // The C++ also sets up the client bundle from |inputClient| at init.
@@ -318,7 +319,10 @@ open class GenmaiImkInputController: IMKInputController {
   }
 
   open nonisolated override func menu() -> NSMenu! {
-    onMain { this, _ in this.imkMenu }
+    onMain { this, _ in
+      this.updateMenuSwitches()
+      return this.imkMenu
+    }
   }
 
   // MARK: IMKServerInput Protocol
@@ -362,20 +366,75 @@ open class GenmaiImkInputController: IMKInputController {
   @objc open func registerWordClicked(_ sender: Any?) { core.registerWordClicked() }
   @objc open func aboutDialogClicked(_ sender: Any?) { core.aboutDialogClicked() }
 
+  // MARK: callbacks (not in Mozc: the switches of the AI conversion in the input menu)
+
+  @objc open func liveConversionClicked(_ sender: Any?) { toggleSetting(\.liveConversion) }
+  @objc open func mixedInputClicked(_ sender: Any?) { toggleSetting(\.mixedInput) }
+  @objc open func typoCorrectionClicked(_ sender: Any?) { toggleSetting(\.typoCorrection) }
+
+  /// The switches of the input menu and the settings they change (`ai_conversion.json`).
+  static let menuSwitches:
+    [(title: MenuString, setting: WritableKeyPath<AIConversionSettings, Bool>, action: Selector)] =
+      [
+        (.liveConversion, \.liveConversion, #selector(liveConversionClicked(_:))),
+        (.mixedInput, \.mixedInput, #selector(mixedInputClicked(_:))),
+        (.typoCorrection, \.typoCorrection, #selector(typoCorrectionClicked(_:))),
+      ]
+
+  /// `settings` with the switch `setting` changed. English is found in the live conversion: turning it on turns
+  /// the live conversion on, and turning the live conversion off turns it off.
+  static func toggled(
+    _ setting: WritableKeyPath<AIConversionSettings, Bool>, in settings: AIConversionSettings
+  ) -> AIConversionSettings {
+    var settings = settings
+    settings[keyPath: setting].toggle()
+    if setting == \.mixedInput, settings.mixedInput { settings.liveConversion = true }
+    if setting == \.liveConversion, !settings.liveConversion { settings.mixedInput = false }
+    return settings
+  }
+
+  private func toggleSetting(_ setting: WritableKeyPath<AIConversionSettings, Bool>) {
+    guard let aiHook = GenmaiIMEEnvironment.shared.aiHook else { return }
+    let settings = Self.toggled(setting, in: AIConversionSettings.load())
+    do {
+      try settings.save()
+    } catch {
+      GenmaiLog.error("Cannot write \(AIConversionSettings.fileURL.path): \(error)")
+      return
+    }
+    aiHook.apply(settings)
+    updateMenuSwitches()
+  }
+
+  /// The check marks of the switches (the menu is asked for every time it is opened). Without the AI conversion
+  /// they do nothing and cannot be chosen.
+  private func updateMenuSwitches() {
+    guard let imkMenu, let settings = GenmaiIMEEnvironment.shared.aiHook?.settings else { return }
+    for (_, setting, action) in Self.menuSwitches {
+      guard let item = imkMenu.items.first(where: { $0.action == action }) else { continue }
+      item.state = settings.enabled && settings[keyPath: setting] ? .on : .off
+      item.isEnabled = settings.enabled
+    }
+  }
+
   private func makeMenu() -> NSMenu {
     let menu = NSMenu(title: kProductNameInMenu)
-    let items: [(MenuString, Selector)] = [
-      (.reconversion, #selector(reconversionClicked(_:))),
-      (.preferences, #selector(configClicked(_:))),
-      (.addWord, #selector(registerWordClicked(_:))),
-      (.dictionaryTool, #selector(dictionaryToolClicked(_:))),
-      (.about, #selector(aboutDialogClicked(_:))),
-    ]
-    for (title, action) in items {
+    func add(_ title: MenuString, _ action: Selector) {
       let item = NSMenuItem(title: title.localized, action: action, keyEquivalent: "")
       item.target = self
       menu.addItem(item)
     }
+    add(.reconversion, #selector(reconversionClicked(_:)))
+    if GenmaiIMEEnvironment.shared.aiHook != nil {
+      menu.autoenablesItems = false
+      menu.addItem(.separator())
+      for (title, _, action) in Self.menuSwitches { add(title, action) }
+      menu.addItem(.separator())
+    }
+    add(.preferences, #selector(configClicked(_:)))
+    add(.addWord, #selector(registerWordClicked(_:)))
+    add(.dictionaryTool, #selector(dictionaryToolClicked(_:)))
+    add(.about, #selector(aboutDialogClicked(_:)))
     return menu
   }
 }
@@ -387,9 +446,13 @@ private struct MainThreadValue<T>: @unchecked Sendable {
 
 let kProductNameInMenu = "Genmai"
 
-/// The menu titles of mac/English.lproj/Config.xib and mac/Japanese.lproj/Config.xib.
+/// The menu titles of mac/English.lproj/Config.xib and mac/Japanese.lproj/Config.xib, and (not in Mozc) of the
+/// switches of the AI conversion.
 enum MenuString: CaseIterable {
   case reconversion
+  case liveConversion
+  case mixedInput
+  case typoCorrection
   case preferences
   case addWord
   case dictionaryTool
@@ -398,6 +461,9 @@ enum MenuString: CaseIterable {
   var english: String {
     switch self {
     case .reconversion: "Reconversion"
+    case .liveConversion: "Live Conversion"
+    case .mixedInput: "Detect English Automatically"
+    case .typoCorrection: "Correct Typing Errors"
     case .preferences: "Preferences..."
     case .addWord: "Add a word"
     case .dictionaryTool: "Dictionary Tool..."
@@ -408,6 +474,9 @@ enum MenuString: CaseIterable {
   var japanese: String {
     switch self {
     case .reconversion: "再変換"
+    case .liveConversion: "ライブ変換"
+    case .mixedInput: "英語を自動で見分ける"
+    case .typoCorrection: "打ち間違いを直す"
     case .preferences: "環境設定..."
     case .addWord: "単語登録..."
     case .dictionaryTool: "辞書ツール..."

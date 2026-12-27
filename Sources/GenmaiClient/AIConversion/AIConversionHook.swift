@@ -32,7 +32,35 @@ import GenmaiCore
 import GenmaiProtocol
 import Synchronization
 
-public final class AIConversionHook: Sendable {
+/// Not in Mozc: what the input controller asks about a composition typed with `mixed_input` (Japanese and English
+/// without switching the input source). `AIConversionHook` answers for the active session.
+public protocol MixedInputHandling: AnyObject {
+  /// Whether the composition is shown as Japanese and English (no suggestions of its kana).
+  var isMixedShown: Bool { get }
+  /// Whether a typing pause would change how the composition is read.
+  var mixedSettles: Bool { get }
+  /// The user paused, or (`final`) commits; true if the reading changed.
+  @discardableResult func settleMixed(final: Bool) -> Bool
+  /// The key that changes the reading; false if there is no other reading.
+  func cycleMixedReading() -> Bool
+  /// What the space key does; nil: it is the converter's key.
+  func mixedSpace() -> MixedSpace?
+  /// The keys the backspace key leaves, if it deletes a letter of an English word; nil: it is the converter's key.
+  func mixedBackspaceKeys() -> String?
+  /// The controller types keys of a composition again: between `true` and `false` the compositions are not read.
+  func setMixedReplay(_ replaying: Bool)
+}
+
+/// What the space key does on a composition read as Japanese and English.
+public enum MixedSpace: Equatable, Sendable {
+  /// The composition ends with an English word: `text` (what is shown) and a space are committed.
+  case space(text: String)
+  /// It ends with kana: `prefix` (the text up to the last English word) is committed, and `keys` (the keys
+  /// typed after it) become a composition of their own, which the space key then converts as usual.
+  case convert(prefix: String, keys: String)
+}
+
+public final class AIConversionHook: Sendable, MixedInputHandling {
   /// Limit only committed left context. The active composition is passed separately in full.
   public static let maxContextLength = 64
 
@@ -75,6 +103,48 @@ public final class AIConversionHook: Sendable {
     var shown: ShownConversion?
     /// The suggestions shown last for the composition (`suggestions_in_conversion`).
     var suggestions: ShownSuggestions?
+    /// The keys of the composition and how they are read as Japanese and English (`mixed_input`).
+    var mixed: MixedSession?
+    /// That of a composition that ended without a result: the controller may have committed its text itself
+    /// (`noteLiveCommit`, right after the composition was reverted).
+    var endedMixed: MixedSession?
+  }
+
+  /// A composition under `mixed_input`.
+  struct MixedSession {
+    var keys = ""
+    var preedit = ""
+    /// The left context of the composition, and whether it ends with an English word and a space.
+    var context = ""
+    var afterEnglish = false
+    /// What the user changed with the key that changes the reading.
+    var choice = MixedInput.Choice()
+    /// The choice and the keys when that key was pressed first for these keys: it goes through the readings with
+    /// one more change (what was changed in the words typed before stays).
+    var cycle: (keys: String, base: MixedInput.Choice)?
+    /// The user paused or commits: the last word may be English although its keys can be kana.
+    var settled = false
+    /// The user commits: letters at the end are not the beginning of a kana.
+    var final = false
+    /// A pause would change the reading.
+    var settles = false
+    /// nil: the composition is Japanese only and shown as usual.
+    var reading: MixedInput.Reading?
+    /// The converted Japanese parts that an English word follows, by context and reading.
+    var texts: [String: String] = [:]
+    /// The last conversion of the part being typed: shown, with the kana typed since, until the next one is there.
+    var last: (context: String, reading: String, text: String)?
+    /// The Japanese part whose conversion is not there yet.
+    var waiting: (reading: String, context: String)?
+    /// The texts of `reading.runs` as shown.
+    var shown: [String] = []
+  }
+
+  /// What a composition read as Japanese and English shows.
+  private enum MixedLive {
+    case text(String)
+    /// The composition as it is.
+    case preedit
   }
 
   /// A conversion as it was shown: Mozc's segments with their top candidates (the AI result merged).
@@ -206,14 +276,19 @@ public final class AIConversionHook: Sendable {
   /// The user's corrections, remembered as biases on the model's scores (setting `learn_choices`).
   public let choices: AIChoiceMemory
 
+  /// Japanese and English typed in one composition (setting `mixed_input`).
+  public let mixed: MixedInput
+
   public init(
     augmenter: any ConversionAugmenter, settings: AIConversionSettings = AIConversionSettings(),
     debugLog: AIConversionDebugLog = AIConversionDebugLog(), choices: AIChoiceMemory = AIChoiceMemory(),
+    mixed: MixedInput = MixedInput(),
     stallLimit: Duration = .milliseconds(AIConversionHook.stallLimitMilliseconds)
   ) {
     self.augmenter = augmenter
     self.debugLog = debugLog
     self.choices = choices
+    self.mixed = mixed
     self.stallLimit = stallLimit
     apply(settings)
   }
@@ -248,9 +323,28 @@ public final class AIConversionHook: Sendable {
       augmenter.invalidateDictionaryResults()
     }
     startReadingCheckIfNeeded()
+    attachMixedIfNeeded()
   }
 
   private let choiceAdviceSet = Mutex(false)
+  private let mixedReplay = Mutex(false)
+  private let mixedAttach = Mutex<Task<Void, Never>?>(nil)
+
+  /// Builds the lattice of `mixed_input` once the setting is on and the dictionary scorer is there.
+  private func attachMixedIfNeeded() {
+    let s = settings
+    guard s.enabled, s.liveConversion, s.mixedInput, !mixed.isReady,
+      let scorer = readingCheck.withLock({ $0.scorer })
+    else { return }
+    let mixed = self.mixed
+    mixedAttach.withLock { task in
+      guard task == nil else { return }
+      task = Task.detached { [weak self] in
+        mixed.attach(scorer: scorer)
+        self?.mixedAttach.withLock { $0 = nil }
+      }
+    }
+  }
 
   // MARK: - Reading check
 
@@ -311,6 +405,7 @@ public final class AIConversionHook: Sendable {
           $0.scorer = scorer
           $0.posMatcher = PosMatcher(dataManager.getPosMatcherData())
         }
+        self.attachMixedIfNeeded()
         if let scorer, let corrector = AITypoCorrector(scorer: scorer) {
           // the setting is read at each search, so that a settings reload applies at once
           self.augmenter.setTypoAdvice(
@@ -376,6 +471,7 @@ public final class AIConversionHook: Sendable {
   /// Waits until the reading check is built (evaluation, tests); returns at once if it is not being built.
   public func waitForReadingCheck() async {
     await readingCheck.withLock { $0.task }?.value
+    await mixedAttach.withLock { $0 }?.value
   }
 
   /// The AI texts in the conversion character form, without empty and duplicate ones, and without those that do
@@ -445,6 +541,7 @@ public final class AIConversionHook: Sendable {
       s.activeSession = input.id
       var session = s.sessions[input.id] ?? SessionState()
       session.pendingSuggestion = nil
+      session.endedMixed = nil
       if input.type == .sendCommand && input.command.type == .resetContext {
         session = SessionState()
       }
@@ -467,13 +564,17 @@ public final class AIConversionHook: Sendable {
     }
   }
 
-  public func didEvaluate(_ input: Input, _ output: Output?) {
+  /// `keys`: the keys of the session's composition after the command (the composer's raw string), if the caller
+  /// knows them (`wantsKeys`).
+  public func didEvaluate(_ input: Input, _ output: Output?, keys: String? = nil) {
     let sessionID = input.type == .createSession ? (output?.id ?? input.id) : input.id
     if input.type == .deleteSession {
       _ = state.withLock { $0.sessions.removeValue(forKey: sessionID) }
       return
     }
     guard let output else { return }
+    // keys typed again by the controller: only the composition after the last one counts
+    if mixedReplay.withLock({ $0 }), !output.hasResult { return }
     let prepareRequest: (String, String)? = state.withLock { s in
       var prepareRequest: (String, String)?
       var session = s.sessions[sessionID] ?? SessionState()
@@ -494,7 +595,9 @@ public final class AIConversionHook: Sendable {
       s.sessions[sessionID] = session
       return prepareRequest
     }
-    if let (reading, context) = prepareRequest, augmenter.isReady {
+    // a composition read as Japanese and English converts its Japanese parts, not its kana as a whole
+    let isMixed = trackMixed(sessionID: sessionID, output: output, keys: keys)
+    if let (reading, context) = prepareRequest, augmenter.isReady, !isMixed {
       augmenter.prepare(reading: reading, context: context)
     }
   }
@@ -617,7 +720,8 @@ public final class AIConversionHook: Sendable {
   /// candidate stays what the conversion key gives). Only for a conversion of one segment: a suggestion stands for
   /// the whole composition. A suggestion that completes the composition keeps its own reading (うめばやし for うめ),
   /// which is what Mozc learns when it is committed.
-  private func addShownSuggestions(_ request: ConversionRequest, _ segments: Segments, _ settings: AIConversionSettings) {
+  private func addShownSuggestions(_ request: ConversionRequest, _ segments: Segments, _ settings: AIConversionSettings)
+  {
     guard settings.enabled, settings.suggestionsInConversion, request.requestType() == .conversion,
       segments.conversionSegmentsSize == 1
     else { return }
@@ -827,6 +931,11 @@ public final class AIConversionHook: Sendable {
   /// conversion is off or nothing is in flight. The caller checks that the composition did not change meanwhile.
   public func suggestionUpdate() -> Task<Bool, Never>? {
     guard augmenter.isReady else { return nil }
+    if let mixed = state.withLock({ $0.sessions[$0.activeSession]?.mixed }), mixed.reading != nil {
+      // the part in flight, or the search for a typing error in the part typed last
+      guard let part = mixed.waiting ?? mixed.last.map({ ($0.reading, $0.context) }) else { return nil }
+      return augmenter.resultUpdate(reading: part.0, context: part.1)
+    }
     let request: (String, String, Bool)? = state.withLock { s in
       guard s.settings.enabled, let session = s.sessions[s.activeSession], !session.lastReading.isEmpty else {
         return nil
@@ -872,6 +981,11 @@ public final class AIConversionHook: Sendable {
   /// itself). Until the AI result of the last keystrokes arrives, the last result stays, extended by the kana typed
   /// since (今日は + い), so that the text does not fall back to kana on every keystroke.
   public func liveConversionText(for output: Output) -> String? {
+    switch mixedLiveText(for: output) {
+    case .text(let text): return text
+    case .preedit: return nil
+    case nil: break
+    }
     guard augmenter.isReady, let (reading, pending) = Self.liveParts(output) else { return nil }
     let request: (Suggestion?, String, AIConversionSettings)? = state.withLock { s in
       guard s.settings.enabled, s.settings.liveConversion, let session = s.sessions[s.activeSession] else {
@@ -933,11 +1047,19 @@ public final class AIConversionHook: Sendable {
   /// the last result with the kana typed since costs the user far more than the wait; the measurement behind the
   /// default is at `AIConversionSettings.defaultLiveCommitWaitMilliseconds`). nil: nothing to wait for.
   public func liveCommitWait(timeout: Duration? = nil) -> Task<Void, Never>? {
+    // what is committed is the reading of the keys as they are, not of a word still being typed
+    settleMixed(final: true)
     guard augmenter.isReady else { return nil }
     let request: (String, String, Int, Duration)? = state.withLock { s in
-      guard s.settings.enabled, s.settings.liveConversion,
-        let session = s.sessions[s.activeSession], !session.lastReading.isEmpty
-      else { return nil }
+      guard s.settings.enabled, s.settings.liveConversion, let session = s.sessions[s.activeSession] else {
+        return nil
+      }
+      if let mixed = session.mixed, mixed.reading != nil {
+        return mixed.waiting.map {
+          ($0.reading, $0.context, s.settings.candidateCount, timeout ?? s.settings.liveCommitWait)
+        }
+      }
+      guard !session.lastReading.isEmpty else { return nil }
       return (
         session.lastReading, Self.suffix(session.surrounding + session.committed), s.settings.candidateCount,
         timeout ?? s.settings.liveCommitWait
@@ -975,14 +1097,270 @@ public final class AIConversionHook: Sendable {
   /// The input controller committed a live conversion by inserting `text` itself (Mozc's composition was
   /// reverted, so no result was reported): `text` is part of the left context from now on.
   public func noteLiveCommit(_ text: String) {
-    state.withLock { s in
-      guard var session = s.sessions[s.activeSession] else { return }
+    let mixed: MixedSession? = state.withLock { s in
+      guard var session = s.sessions[s.activeSession] else { return nil }
       session.committed = Self.suffix(session.committed + text)
       session.lastReading = ""
       session.live = nil
       // committed as shown: nothing a later commit of the same reading could correct
       session.shown = nil
+      let mixed = session.endedMixed ?? session.mixed
+      session.endedMixed = nil
+      session.mixed = nil
       s.sessions[s.activeSession] = session
+      return mixed
+    }
+    if let mixed { learnMixed(mixed) }
+  }
+
+  // MARK: - Japanese and English in one composition (setting `mixed_input`, `MixedInput`)
+
+  /// Whether the caller of `didEvaluate` should pass the keys of the composition.
+  public var wantsKeys: Bool {
+    state.withLock { $0.settings.enabled && $0.settings.liveConversion && $0.settings.mixedInput }
+  }
+
+  /// The preedit of a plain composition in hiragana mode with the cursor at its end (as `liveParts`, but also
+  /// one without kana: sfp); nil for anything else.
+  static func plainPreedit(_ output: Output) -> String? {
+    guard output.consumed, !output.hasResult, output.hasPreedit, !output.preedit.segment.isEmpty,
+      !output.preedit.segment.contains(where: { $0.annotation == .highlight })
+    else { return nil }
+    if output.hasStatus {
+      guard output.status.mode == .hiragana, output.status.comebackMode == .hiragana else { return nil }
+    }
+    let preedit = output.preedit.segment.map(\.value).joined()
+    guard Int(output.preedit.cursor) == preedit.unicodeScalars.count else { return nil }
+    return preedit
+  }
+
+  /// Whether `context` ends with an English word and a space: the next word is rather English too.
+  static func endsWithEnglishAndSpace(_ context: String) -> Bool {
+    guard context.last == " ", let before = context.dropLast().last else { return false }
+    return before.isASCII && (before.isLetter || before.isNumber)
+  }
+
+  /// Follows the composition of `sessionID` after a command: reads its keys, or learns from it when it ended with
+  /// a result. True if the composition is shown as Japanese and English.
+  private func trackMixed(sessionID: UInt64, output: Output, keys: String?) -> Bool {
+    let (settings, previous, context): (AIConversionSettings, MixedSession?, String) = state.withLock { s in
+      let session = s.sessions[sessionID] ?? SessionState()
+      return (s.settings, session.mixed, Self.suffix(session.surrounding + session.committed))
+    }
+    guard settings.enabled, settings.liveConversion, settings.mixedInput, mixed.isReady else {
+      if previous != nil { state.withLock { $0.sessions[sessionID]?.mixed = nil } }
+      return false
+    }
+    guard output.hasPreedit, !output.preedit.segment.isEmpty else {
+      guard let previous else { return false }
+      let committed = output.hasResult && !output.result.value.isEmpty
+      state.withLock { s in
+        s.sessions[sessionID]?.mixed = nil
+        s.sessions[sessionID]?.endedMixed = committed ? nil : previous
+      }
+      // committed by Mozc (the kana, a conversion, a suggestion)
+      if committed { learnMixed(previous) }
+      return false
+    }
+    if output.hasStatus, output.status.mode != .hiragana || output.status.comebackMode != .hiragana {
+      // a capital letter switched to the alphanumeric mode: the rest of the composition is typed as it is
+      if previous != nil { state.withLock { $0.sessions[sessionID]?.mixed = nil } }
+      return false
+    }
+    // a conversion or a prediction of the composition: what was read stays for its commit
+    guard let keys, !keys.isEmpty, let preedit = Self.plainPreedit(output) else { return false }
+    var session = previous ?? MixedSession()
+    if session.keys != keys {
+      session.keys = keys
+      session.settled = false
+      session.final = false
+      session.choice = session.choice.valid(for: keys)
+    }
+    if previous == nil {
+      session.context = context
+      session.afterEnglish = Self.endsWithEnglishAndSpace(context)
+    }
+    session.preedit = preedit
+    readMixed(&session, settings)
+    storeMixed(session, sessionID: sessionID, before: previous?.waiting)
+    return session.reading != nil
+  }
+
+  /// Reads the keys of `session` and converts what is ready.
+  private func readMixed(_ session: inout MixedSession, _ settings: AIConversionSettings) {
+    session.reading = mixed.read(
+      session.keys, preedit: session.preedit, settled: session.settled, typing: !session.final,
+      afterEnglish: session.afterEnglish, choice: session.choice)
+    session.settles =
+      !session.settled
+      && mixed.read(
+        session.keys, preedit: session.preedit, settled: true, afterEnglish: session.afterEnglish,
+        choice: session.choice) != session.reading
+    resolveMixed(&session, settings)
+  }
+
+  /// The texts of the parts of `session`'s reading: the English words as typed, the Japanese parts converted (the
+  /// AI's own top, each with the text before it as its left context). `waiting` is the first part whose conversion
+  /// is not there; it and the parts after it are shown as kana (the part typed last: its last conversion and the
+  /// kana typed since).
+  private func resolveMixed(_ session: inout MixedSession, _ settings: AIConversionSettings) {
+    session.waiting = nil
+    session.shown = []
+    guard let reading = session.reading else { return }
+    let forms = CharacterFormManager.getCharacterFormManager()
+    var context = session.context
+    var converted = true
+    for (index, run) in reading.runs.enumerated() {
+      var text = run.text
+      if !run.english {
+        // as the composition shows it (letters that are no kana: ｓ)
+        let kana = forms.convertPreeditString(run.text)
+        text = kana
+        if !kana.unicodeScalars.contains(where: { (0x3041...0x3096).contains($0.value) }) {
+          // symbols and digits only: no conversion
+        } else if !converted {
+          // after a part that is not converted yet: its context is not known
+        } else if let known = session.texts[context + "\u{0}" + kana] {
+          text = known
+        } else if augmenter.isReady,
+          let raw = augmenter.readyResult(reading: kana, context: context, maxResults: settings.candidateCount),
+          let top = correctedTop(reading: kana, context: context, settings: settings)
+            ?? candidateTexts(raw, key: kana, settings: settings).texts.first
+        {
+          text = top
+          if index + 1 < reading.runs.count {
+            session.texts[context + "\u{0}" + kana] = top
+          } else {
+            session.last = (context, kana, top)
+          }
+        } else {
+          session.waiting = (kana, context)
+          converted = false
+          if let last = session.last, last.context == context, kana.hasPrefix(last.reading) {
+            text = last.text + kana.dropFirst(last.reading.count)
+          }
+        }
+      }
+      session.shown.append(text)
+      context = Self.suffix(context + text)
+    }
+  }
+
+  /// Keeps `session` and starts the conversion of the part it waits for, unless that was started before.
+  private func storeMixed(
+    _ session: MixedSession, sessionID: UInt64? = nil, before: (reading: String, context: String)?
+  ) {
+    state.withLock { s in s.sessions[sessionID ?? s.activeSession]?.mixed = session }
+    if let waiting = session.waiting, augmenter.isReady,
+      waiting.reading != before?.reading || waiting.context != before?.context
+    {
+      augmenter.prepare(reading: waiting.reading, context: waiting.context)
+    }
+  }
+
+  private func activeMixed() -> (session: MixedSession, settings: AIConversionSettings)? {
+    state.withLock { s in
+      guard s.settings.enabled, s.settings.liveConversion, s.settings.mixedInput,
+        let session = s.sessions[s.activeSession]?.mixed
+      else { return nil }
+      return (session, s.settings)
+    }
+  }
+
+  /// The live conversion of a composition read as Japanese and English; nil if the composition in `output` is
+  /// not one (it is shown as usual).
+  private func mixedLiveText(for output: Output) -> MixedLive? {
+    guard let preedit = Self.plainPreedit(output), let active = activeMixed(), active.session.preedit == preedit,
+      let reading = active.session.reading
+    else { return nil }
+    var session = active.session
+    resolveMixed(&session, active.settings)
+    storeMixed(session, before: active.session.waiting)
+    let text = session.shown.joined() + reading.pending
+    return text == preedit ? .preedit : .text(text)
+  }
+
+  /// Whether the active session's composition is shown as Japanese and English (no suggestions of its kana).
+  public var isMixedShown: Bool {
+    state.withLock { $0.sessions[$0.activeSession]?.mixed?.reading != nil }
+  }
+
+  /// Whether a typing pause would change how the active session's composition is read (`settleMixed`).
+  public var mixedSettles: Bool {
+    state.withLock { $0.sessions[$0.activeSession]?.mixed?.settles == true }
+  }
+
+  /// The user paused or (`final`) commits: the last word of the active session's composition is read as it is
+  /// typed, not as kana still being typed. True if the reading changed.
+  @discardableResult
+  public func settleMixed(final: Bool) -> Bool {
+    guard let active = activeMixed(), !active.session.settled || (final && !active.session.final) else {
+      return false
+    }
+    var session = active.session
+    session.settled = true
+    session.final = session.final || final
+    readMixed(&session, active.settings)
+    storeMixed(session, before: active.session.waiting)
+    return session.reading != active.session.reading
+  }
+
+  /// The key that changes the reading: the next of the other readings of the active session's composition
+  /// (`MixedInput.alternatives`), after the last one the first again. False if there is no other reading.
+  public func cycleMixedReading() -> Bool {
+    guard let active = activeMixed(), !active.session.keys.isEmpty else { return false }
+    var session = active.session
+    if session.cycle?.keys != session.keys { session.cycle = (session.keys, session.choice.valid(for: session.keys)) }
+    let alternatives = mixed.alternatives(
+      session.keys, base: session.cycle?.base ?? MixedInput.Choice(), afterEnglish: session.afterEnglish)
+    guard alternatives.count > 1 else { return false }
+    let index = alternatives.firstIndex(of: session.choice.valid(for: session.keys)) ?? 0
+    session.choice = alternatives[(index + 1) % alternatives.count]
+    session.settled = true
+    readMixed(&session, active.settings)
+    storeMixed(session, before: active.session.waiting)
+    return true
+  }
+
+  /// What the space key does on the active session's composition; nil: it is Mozc's key (the composition is
+  /// Japanese only).
+  public func mixedSpace() -> MixedSpace? {
+    settleMixed(final: true)
+    guard let active = activeMixed(), let reading = active.session.reading else { return nil }
+    var session = active.session
+    resolveMixed(&session, active.settings)
+    storeMixed(session, before: active.session.waiting)
+    if reading.endsInEnglish { return .space(text: session.shown.joined()) }
+    guard let lastEnglish = reading.runs.lastIndex(where: \.english) else { return nil }
+    return .convert(
+      prefix: session.shown[...lastEnglish].joined(),
+      keys: reading.runs[(lastEnglish + 1)...].map(\.keys).joined())
+  }
+
+  /// The keys of the active session's composition without the last one, if it is shown as ending with an English
+  /// word: the backspace key deletes one letter of the word (the controller types these keys again).
+  public func mixedBackspaceKeys() -> String? {
+    activeMixed()?.session.reading?.keysWithoutLast
+  }
+
+  /// The controller types keys of a composition again (`mixedBackspaceKeys`, `MixedSpace.convert`): between
+  /// `true` and `false` only a result is noted, the composition is read after the next key.
+  public func setMixedReplay(_ replaying: Bool) {
+    mixedReplay.withLock { $0 = replaying }
+  }
+
+  /// A composition was committed: how its kana were spelled is counted, and a reading the user changed is
+  /// learned. Nothing where Mozc learns nothing.
+  private func learnMixed(_ session: MixedSession) {
+    let config = ConfigHandler.getCopiedConfig()
+    guard !config.incognitoMode, config.historyLearningLevel == .defaultHistory else { return }
+    if let reading = session.reading {
+      for run in reading.runs where !run.english { mixed.noteTyped(run.keys) }
+    } else {
+      mixed.noteTyped(session.keys)
+    }
+    if !session.choice.isEmpty {
+      mixed.learn(keys: session.keys, choice: session.choice, afterEnglish: session.afterEnglish)
     }
   }
 
@@ -1109,6 +1487,7 @@ public final class AIConversionHook: Sendable {
   /// The user cleared the conversion history: the remembered corrections go with it.
   func userHistoryCleared() {
     choices.clear()
+    mixed.clear()
     state.withLock { $0.rejected.removeAll() }
     augmenter.invalidateDictionaryResults()
   }

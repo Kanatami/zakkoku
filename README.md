@@ -12,6 +12,7 @@ macOS 用の日本語入力 [Genmai](https://github.com/subdiox/genmai-ime) 1.3.
 |:---|:---|
 | ライブ変換 | 打っている文を、その場で変換して表示します |
 | 打ち間違いの修正 | キーを1つ打ち間違えた読みを、正しい読みとして変換します |
+| 英語の自動判別 | 入力ソースを切り替えずに打った英単語を、英字のまま残します。初めは切です |
 | 選び直しの学習 | 選び直した変換を覚え、次から優先します |
 | スペースで予測候補を選択 | 変換候補の2番目以降に、直前まで出ていた予測候補を並べます |
 | ローマ字の打ち直し | 英字入力のまま打ったローマ字を、日本語に変換し直します |
@@ -27,6 +28,33 @@ macOS 用の日本語入力 [Genmai](https://github.com/subdiox/genmai-ime) 1.3.
 | スペース | 打ったとおりの読みを変換し、候補を表示 |
 | Tab、↓ | 予測候補を選択 |
 | Ctrl+Shift+R | カーソル直前または選択範囲のローマ字を日本語に変換 |
+
+### 英語の自動判別
+
+入力メニューの「英語を自動で見分ける」を選ぶと始まります。ひらがな入力のまま `dockerdeugokasu` と打つと
+「dockerで動かす」と表示します。
+
+| キー | 動作 |
+|:---|:---|
+| Shift+スペース | 読み方を切り替える。日本語になった英単語を英語に、英語になった日本語をかなに変える |
+| スペース | 英単語の直後では、表示のとおりに確定して空白を入れる。かなの直後では、最後の英単語までを確定し、残りのかなを変換する |
+| Delete | 英単語の直後では、1文字だけ消す |
+
+- `data`、`name` のようにローマ字としても読める語は、打っている間は日本語として扱います。打つのを 0.25 秒止めるか
+  確定すると、英語かどうかを決めます。
+- Shift+スペースで切り替えて確定すると、その語を覚え、次からは切り替えなくても同じ読み方になります。
+  覚えた内容は `~/Library/Application Support/Genmai/mixed_input.json` に保存します。
+- 「し」を `si` と打つか `shi` と打つかなど、かなの打ち方を確定のたびに数えます。使わない綴りは、英語とみなしやすくなります。
+- `python3`、`/usr/local` のように、英単語に付いた数字と記号は打ったまま残します。日本語に付いた句読点とかっこは
+  「、」「。」「（）」になります。
+- 英語と判定した入力には、予測候補の窓を出しません。
+- 大文字を打つと、その入力は確定するまで元の Genmai の動きになります。
+
+次の誤りがあります。Shift+スペースで直します。
+
+- `make`、`name`、`token` のように日本語の語としても読める英単語は、覚えるまで日本語になります。
+- 初めて打つ名前のうち、一部がローマ字として読めるものは、読める部分が日本語になります。
+- 打ち間違いを含む日本語は、間違えた部分が英語になることがあります。
 
 ### 打ち間違いの修正
 
@@ -74,12 +102,14 @@ Apple シリコンの Mac と Xcode 26 以降が必要です。元の Genmai は
 ## 設定
 
 設定画面にない項目は `~/Library/Application Support/Genmai/ai_conversion.json` に書きます。
+`live_conversion`、`mixed_input`、`typo_correction` は、入力メニューからも切り替えられます。
 
 | 項目 | 既定値 | 内容 |
 |:---|:---|:---|
 | `live_conversion` | `false` | ライブ変換 |
 | `learn_choices` | `true` | 選び直しの学習 |
 | `typo_correction` | `true` | 打ち間違いの修正 |
+| `mixed_input` | `false` | 英語の自動判別。`live_conversion` が `true` のときに働く |
 | `suggestions_in_conversion` | `true` | スペースで予測候補を選択 |
 | `typing_log` | `false` | Genmai で打った内容の記録 |
 | `typo_delay_ms` | `50` | 打鍵が止まってから打ち間違いを探し始めるまでの時間 |
@@ -148,4 +178,8 @@ M2 Pro で、1文字 120 ミリ秒の速さで打つ操作を再現して測り�
 
 辞書は IPAdic、[日本語用法辞書](https://github.com/hiroyuki-komatsu/japanese-usage-dictionary)、日本郵便、
 [SudachiDict](https://github.com/WorksApplications/SudachiDict) のデータを含みます。モデルは CC BY-SA 4.0 で別に配布されています。
+
+英語の自動判別が使う英単語の表 `Data/mixed/english_words.tsv` は、[wordfreq](https://github.com/rspeer/wordfreq) の
+データと [Homebrew](https://github.com/Homebrew/homebrew-core) の公開名から作りました。利用条件は CC BY-SA 4.0 です。
+出典は [Data/mixed/NOTICE.md](Data/mixed/NOTICE.md) にあります。
 詳しくは [第三者の著作物の表示](DEVELOPMENT.md#third-party-notices)にあります。

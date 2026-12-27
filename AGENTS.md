@@ -25,6 +25,7 @@ macOS の日本語入力 Genmai 1.3.0 に、ライブ変換などを足した個
 | `.history.db`、`.encrypt_key.db` | 予測変換の履歴と、その鍵。必ず2つ一緒に扱う | 読めない |
 | `user_dictionary.db` | 登録した単語 | 読める |
 | `ai_choices.json` | 選び直しの学習 | 読める |
+| `mixed_input.json` | 英語の自動判別が覚えた語と、かなの打ち方の回数 | 読める |
 | `segment.db`、`boundary.db` | 従来の変換の学習 | 未確認 |
 | `ai_conversion.json` | AI 変換とライブ変換の設定 | 読める |
 | `typing-log/` | 入力の記録 | 読める |
@@ -159,4 +160,4 @@ Genmai と Google の履歴は、別の Mac では復号できません。履歴
 次のものは移せます。
 
 - 手順 1 で書き出した2つのテキスト。新しい Mac で `import-history --tsv` と `import-words` に渡します。
-- `user_dictionary.db`、`ai_choices.json`、`ai_conversion.json`。Genmai を止めてから、同じ場所へ写します。
+- `user_dictionary.db`、`ai_choices.json`、`mixed_input.json`、`ai_conversion.json`。Genmai を止めてから、同じ場所へ写します。

@@ -50,6 +50,9 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
   /// Not in Mozc: everything typed with the input method is logged (`TypingLog` in GenmaiMac). Off by default; no
   /// UI. Independent of `enabled`.
   public var typingLog: Bool
+  /// Not in Mozc: English words typed in hiragana mode stay as typed and the kana around them are converted
+  /// (`MixedInput`; needs `liveConversion`). Off by default; switched in the input menu.
+  public var mixedInput: Bool
   /// The words learned from corrections are also given to the model as hints in its prompt (no UI).
   public var choiceHints: Bool
   /// The words learned from corrections are scored by the model against the AI's top (no UI; off: only the hints).
@@ -78,7 +81,7 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     liveCommitWaitMilliseconds: Int = AIConversionSettings.defaultLiveCommitWaitMilliseconds,
     typoDelayMilliseconds: Int = AIConversionSettings.defaultTypoDelayMilliseconds,
     suggestionsInConversion: Bool = true, typoCorrection: Bool = true,
-    typingLog: Bool = false
+    typingLog: Bool = false, mixedInput: Bool = false
   ) {
     self.enabled = enabled
     self.candidateCount = candidateCount
@@ -92,6 +95,7 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     self.suggestionsInConversion = suggestionsInConversion
     self.typoCorrection = typoCorrection
     self.typingLog = typingLog
+    self.mixedInput = mixedInput
     self.choiceHints = choiceHints
     self.choiceScores = choiceScores
     self.liveCommitWaitMilliseconds = liveCommitWaitMilliseconds
@@ -111,6 +115,7 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
     case suggestionsInConversion = "suggestions_in_conversion"
     case typoCorrection = "typo_correction"
     case typingLog = "typing_log"
+    case mixedInput = "mixed_input"
     case choiceHints = "choice_hints"
     case choiceScores = "choice_scores"
     case liveCommitWaitMilliseconds = "live_commit_wait_ms"
@@ -142,6 +147,7 @@ public struct AIConversionSettings: Codable, Equatable, Sendable {
       try c.decodeIfPresent(Bool.self, forKey: .suggestionsInConversion) ?? suggestionsInConversion
     typoCorrection = try c.decodeIfPresent(Bool.self, forKey: .typoCorrection) ?? typoCorrection
     typingLog = try c.decodeIfPresent(Bool.self, forKey: .typingLog) ?? typingLog
+    mixedInput = try c.decodeIfPresent(Bool.self, forKey: .mixedInput) ?? mixedInput
     choiceHints = try c.decodeIfPresent(Bool.self, forKey: .choiceHints) ?? choiceHints
     choiceScores = try c.decodeIfPresent(Bool.self, forKey: .choiceScores) ?? choiceScores
     liveCommitWaitMilliseconds =

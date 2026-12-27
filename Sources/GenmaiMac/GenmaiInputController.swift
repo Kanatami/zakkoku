@@ -186,6 +186,14 @@ public final class GenmaiInputController: ControllerCallback {
   /// (`AIConversionHook.noteLiveCommit`).
   public var aiLiveCommit: (@MainActor (String) -> Void)?
 
+  /// Not in Mozc: Japanese and English typed in one composition (`mixed_input`; `AIConversionHook`). The space
+  /// key, the key that changes the reading (shift + space) and the backspace key act on such a composition here.
+  public var aiMixed: (any MixedInputHandling)?
+  /// After this long without a key, the last word of such a composition is read as it is (`settleMixed`).
+  public var mixedSettleDelay: Duration = .milliseconds(250)
+  private var mixedSettleTask: Task<Void, Never>?
+  private var mixedSettleGeneration = 0
+
   /// Not in Mozc: the log of everything typed (`typing_log`); nil or turned off: nothing is recorded.
   public var typingLog: TypingLog?
 
@@ -212,9 +220,14 @@ public final class GenmaiInputController: ControllerCallback {
     var key: KeyEvent
     var context: Context
     var sender: (any TextInputClient)?
+    /// The converter's key whatever is composed (the space key after `MixedSpace.convert`).
+    var direct = false
   }
 
   private var queuedKeys: [QueuedKey] = []
+  private var isDraining = false
+  /// The wait of the first queued key (tests).
+  private var queueTask: Task<Void, Never>?
   private var queueGeneration = 0
   private var needsModeSync = false
   private let selectedInputMode: @MainActor () -> String?
@@ -638,10 +651,11 @@ public final class GenmaiInputController: ControllerCallback {
 
   /// Processes output fields such as preedit, output text, candidates, and modes.
   public func processOutput(_ output: Output?, client sender: (any TextInputClient)?) {
-    guard let output else { return }
-    if !output.consumed {
+    guard let received = output else { return }
+    if !received.consumed {
       return
     }
+    let output = withoutMixedSuggestions(received)
     outputGeneration += 1
     latestOutput = output
 
@@ -691,6 +705,7 @@ public final class GenmaiInputController: ControllerCallback {
     }
     updateComposedString(output.preedit, live: composing ? liveConversion(for: output) : nil)
     presentCandidates(output, client: sender)
+    scheduleMixedSettle(client: sender)
 
     if output.hasMode {
       var newMode = output.mode
@@ -1048,7 +1063,7 @@ public final class GenmaiInputController: ControllerCallback {
     if let wait = gate(for: keyEvent) {
       queuedKeys.append(QueuedKey(key: keyEvent, context: context, sender: sender))
       let generation = queueGeneration
-      Task { [weak self] in
+      queueTask = Task { [weak self] in
         await wait.value
         self?.drainQueuedKeys(generation, waited: true)
       }
@@ -1059,12 +1074,17 @@ public final class GenmaiInputController: ControllerCallback {
 
   /// Sends a key to the converter and shows its answer; a key that acts on a live conversion (Enter, ESC) is
   /// handled here instead.
-  private func evaluateKey(_ keyEvent: KeyEvent, context: Context, client sender: (any TextInputClient)?) -> Bool {
+  private func evaluateKey(
+    _ keyEvent: KeyEvent, context: Context, client sender: (any TextInputClient)?, direct: Bool = false
+  ) -> Bool {
     let keyName = typingLog == nil ? "" : Self.logName(keyEvent)
-    typingLog?.key(
-      keyName, mode: "\(keyEvent.mode)", app: clientBundle, before: context.hasPrecedingText ? context.precedingText : nil)
-    if handleLiveConversionKey(keyEvent, client: sender) {
-      return true
+    if !direct {
+      typingLog?.key(
+        keyName, mode: "\(keyEvent.mode)", app: clientBundle,
+        before: context.hasPrecedingText ? context.precedingText : nil)
+      if handleMixedKey(keyEvent, client: sender) || handleLiveConversionKey(keyEvent, client: sender) {
+        return true
+      }
     }
     guard let output = genmaiClient.sendKey(keyEvent, context: context) else {
       return false
@@ -1093,7 +1113,12 @@ public final class GenmaiInputController: ControllerCallback {
 
   /// The task to await before `key` is evaluated, if any: the AI result a conversion key or a live conversion's
   /// Enter needs is still being computed.
-  private func gate(for key: KeyEvent) -> Task<Void, Never>? {
+  private func gate(for key: KeyEvent, direct: Bool = false) -> Task<Void, Never>? {
+    // The space key on Japanese and English commits like Enter: it waits for the part in flight.
+    if !direct, let aiMixed, Self.isMixedSpaceKey(key), isLiveComposition {
+      aiMixed.settleMixed(final: true)
+      if aiMixed.isMixedShown { return aiLiveCommitGate?() }
+    }
     if let wait = aiConversionGate?(key) {
       return wait
     }
@@ -1178,6 +1203,11 @@ public final class GenmaiInputController: ControllerCallback {
         return
       }
     }
+    commitInserted(text, client: sender)
+  }
+
+  /// Inserts `text` for the composition and reverts Mozc's composition (no result from Mozc).
+  private func commitInserted(_ text: String, client sender: (any TextInputClient)?) {
     commitText(text, client: sender)
     liveSuppressed = false
     var command = SessionCommand()
@@ -1185,11 +1215,141 @@ public final class GenmaiInputController: ControllerCallback {
     if let output = genmaiClient.sendCommand(command), output.consumed {
       processOutput(output, client: sender)
     } else {
-      latestOutput = Output()
-      clearCandidates()
-      updateComposedString(nil)
+      endComposition()
     }
     aiLiveCommit?(text)
+  }
+
+  private func endComposition() {
+    latestOutput = Output()
+    clearCandidates()
+    updateComposedString(nil)
+  }
+
+  // MARK: - Japanese and English in one composition (not in Mozc, `mixed_input`)
+
+  /// The space key without modifiers.
+  static func isMixedSpaceKey(_ key: KeyEvent) -> Bool {
+    key.hasSpecialKey && key.specialKey == .space && key.modifierKeys.isEmpty && !key.hasKeyCode
+  }
+
+  /// Shift + space: the key that changes how the composition is read.
+  static func isMixedCycleKey(_ key: KeyEvent) -> Bool {
+    key.hasSpecialKey && key.specialKey == .space && key.modifierKeys == [.shift] && !key.hasKeyCode
+  }
+
+  static func isBackspaceKey(_ key: KeyEvent) -> Bool {
+    key.hasSpecialKey && key.specialKey == .backspace && key.modifierKeys.isEmpty && !key.hasKeyCode
+  }
+
+  /// `output` without Mozc's suggestions if its composition is shown as Japanese and English: they are
+  /// suggestions for the kana of the keys (どcけr for docker).
+  private func withoutMixedSuggestions(_ output: Output) -> Output {
+    guard let aiMixed, output.hasCandidateWindow, output.candidateWindow.category == .suggestion,
+      aiLiveConversionEnabled?() == true, Self.isPlainComposition(output), aiMixed.isMixedShown
+    else { return output }
+    var output = output
+    output.clearCandidateWindow()
+    return output
+  }
+
+  /// The keys that act on a composition typed as Japanese and English:
+  ///
+  /// - shift + space shows the next of its other readings (an English word as kana, kana as an English word);
+  /// - space after an English word commits the text with a space; after kana it commits the text up to the last
+  ///   English word and converts the kana after it as usual;
+  /// - backspace after an English word deletes one letter (Mozc deletes a kana: two letters of docker).
+  ///
+  /// False: the key is not one of them, or the composition is Japanese only.
+  private func handleMixedKey(_ key: KeyEvent, client sender: (any TextInputClient)?) -> Bool {
+    guard let aiMixed, isLiveComposition else { return false }
+    if Self.isMixedCycleKey(key) {
+      guard aiMixed.cycleMixedReading() else { return false }
+      showMixedAgain(client: sender)
+      return true
+    }
+    if Self.isMixedSpaceKey(key) {
+      switch aiMixed.mixedSpace() {
+      case .space(let text):
+        commitInserted(text + " ", client: sender)
+      case .convert(let prefix, let keys):
+        commitInserted(prefix, client: sender)
+        typeAgain(keys, client: sender)
+        guard composedString.length > 0 else { return true }
+        // the space key converts what was typed again, after its AI result if that is in flight
+        queuedKeys.insert(QueuedKey(key: key, context: Context(), sender: sender, direct: true), at: 0)
+        drainQueuedKeys(queueGeneration, waited: false)
+      case nil:
+        return false
+      }
+      return true
+    }
+    if Self.isBackspaceKey(key), let keys = aiMixed.mixedBackspaceKeys() {
+      var command = SessionCommand()
+      command.type = .revert
+      guard genmaiClient.sendCommand(command)?.consumed == true else { return false }
+      typeAgain(keys, client: sender)
+      return true
+    }
+    return false
+  }
+
+  /// Sends `keys` to the converter as typed in the hiragana mode and shows the composition after the last one
+  /// (Mozc's composition was reverted before; its text is still on screen until then).
+  private func typeAgain(_ keys: String, client sender: (any TextInputClient)?) {
+    let scalars = Array(keys.unicodeScalars)
+    var last: Output?
+    aiMixed?.setMixedReplay(true)
+    for (index, scalar) in scalars.enumerated() {
+      if index == scalars.count - 1 { aiMixed?.setMixedReplay(false) }
+      var key = KeyEvent()
+      key.keyCode = scalar.value
+      key.mode = mode
+      guard let output = genmaiClient.sendKey(key, context: nil) else { break }
+      if output.hasResult {
+        processOutput(output, client: sender)
+        last = nil
+      } else {
+        last = output
+      }
+    }
+    aiMixed?.setMixedReplay(false)
+    if let last {
+      processOutput(last, client: sender)
+      if composedString.length > 0 { originalString = keys }
+    } else if composedString.length > 0 {
+      endComposition()
+    }
+  }
+
+  /// Shows the composition again after its reading changed (the conversion of its Japanese parts may follow).
+  private func showMixedAgain(client sender: (any TextInputClient)?) {
+    if let refreshed = requestSuggestionAgain(latestOutput, client: sender) {
+      refreshAfterSearch(refreshed, client: sender)
+    }
+  }
+
+  /// After a typing pause the last word of the composition is read as it is: name typed and left alone is the
+  /// English word, although なめ could go on (なめらか).
+  private func scheduleMixedSettle(client sender: (any TextInputClient)?) {
+    mixedSettleGeneration += 1
+    mixedSettleTask?.cancel()
+    mixedSettleTask = nil
+    guard let aiMixed, aiMixed.mixedSettles, isLiveComposition else { return }
+    let generation = mixedSettleGeneration
+    let delay = mixedSettleDelay
+    mixedSettleTask = Task { [weak self] in
+      do { try await Task.sleep(for: delay) } catch { return }
+      guard let self, generation == self.mixedSettleGeneration, self.queuedKeys.isEmpty, self.isLiveComposition,
+        aiMixed.settleMixed(final: false)
+      else { return }
+      self.showMixedAgain(client: sender)
+    }
+  }
+
+  /// Waits for the scheduled reading after a typing pause (tests).
+  public func waitForMixedSettle() async {
+    await mixedSettleTask?.value
   }
 
   // MARK: - AI suggestion refresh (not in Mozc)
@@ -1248,10 +1408,11 @@ public final class GenmaiInputController: ControllerCallback {
     var command = SessionCommand()
     command.type = .moveCursor
     command.cursorPosition = shown.preedit.cursor
-    guard let output = genmaiClient.sendCommand(command), output.consumed else {
+    guard let received = genmaiClient.sendCommand(command), received.consumed else {
       updateCandidates(shown)
       return nil
     }
+    let output = withoutMixedSuggestions(received)
     if output.hasResult || output.preedit != shown.preedit {
       processOutput(output, client: sender)
       return nil
@@ -1289,11 +1450,14 @@ public final class GenmaiInputController: ControllerCallback {
   /// Sends the queued keys in order after the AI wait of the first one; stops at a later key that needs its
   /// own wait (e.g. more kana and SPACE typed during the wait).
   private func drainQueuedKeys(_ generation: Int, waited: Bool) {
-    guard generation == queueGeneration else { return }  // flushed meanwhile
+    // (called again by a key that queues another one before the rest: the loop below goes on with it)
+    guard generation == queueGeneration, !isDraining else { return }  // flushed meanwhile
+    isDraining = true
+    defer { isDraining = false }
     var skipGate = waited
     while let next = queuedKeys.first {
-      if !skipGate, let wait = gate(for: next.key) {
-        Task { [weak self] in
+      if !skipGate, let wait = gate(for: next.key, direct: next.direct) {
+        queueTask = Task { [weak self] in
           await wait.value
           self?.drainQueuedKeys(generation, waited: true)
         }
@@ -1302,6 +1466,13 @@ public final class GenmaiInputController: ControllerCallback {
       skipGate = false
       queuedKeys.removeFirst()
       sendQueued(next)
+    }
+  }
+
+  /// Waits until the queued keys were sent (tests).
+  public func waitForQueuedKeys() async {
+    while let task = queueTask, !queuedKeys.isEmpty {
+      await task.value
     }
   }
 
@@ -1317,7 +1488,7 @@ public final class GenmaiInputController: ControllerCallback {
   /// A queued key that Mozc does not consume cannot be passed back to the application any more; during a
   /// composition (the only time keys are queued) Mozc consumes practically every key.
   private func sendQueued(_ queued: QueuedKey) {
-    _ = evaluateKey(queued.key, context: queued.context, client: queued.sender)
+    _ = evaluateKey(queued.key, context: queued.context, client: queued.sender, direct: queued.direct)
   }
 
   /// `-handleEvent:` for NSEventTypeCursorUpdate: re-sends the marked text.

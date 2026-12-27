@@ -81,7 +81,9 @@ public final class SessionHandlerBackend: SessionBackend {
       aiHook?.didEvaluate(input, nil)
       return nil
     }
-    aiHook?.didEvaluate(input, command.output)
+    // Not in Mozc: the keys of the composition, for Japanese and English in one composition (`mixed_input`).
+    let keys = aiHook?.wantsKeys == true ? handler.session(input.id)?.context.composer.getRawString() : nil
+    aiHook?.didEvaluate(input, command.output, keys: keys)
     return command.output
   }
 

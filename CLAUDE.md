@@ -513,9 +513,39 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   model's 64 output steps and dropped by the reading check); live conversion then shows the last result followed by
   the kana typed since. With a composition of 41-160 kana a key keeps the main thread 25-35 ms and showing an AI
   result 70-130 ms (Mozc's conversion of the whole composition for the merge; 4 / 10 ms up to 20 kana).
+- **Japanese and English in one composition** (setting `mixed_input`, off by default; needs `live_conversion`;
+  switched in the input menu, `GenmaiImkInputController.menuSwitches`). The keys of a composition (the composer's raw
+  string, passed by `SessionHandlerBackend.evalCommand` to `didEvaluate(_:_:keys:)`) are read by `MixedInputLattice`
+  as English words and Japanese readings: one Viterbi search over Mozc's dictionary words and English words (an
+  English word connects as a general noun; no two English words in a row; a spelling that reads as kana is no English
+  word if it has two letters or a Zipf below 2.0; unknown spellings cost by a letter 3-gram model; the cost of the
+  kana spellings the user does not use is raised: `RomajiTable.learnStyle`). `MixedInput` adds what the IME needs:
+  the words (`Data/mixed/english_words.tsv`, in the bundle `english_words.tsv`; sources in `Data/mixed/NOTICE.md`),
+  `isConfident` (a reading whose only English is an unknown spelling of fewer than 4 letters is Japanese: the typo
+  correction gets it), symbols and digits next to an English word as typed and punctuation / brackets next to kana in
+  the preedit's form (`typedSymbols`), the other readings (`alternatives`) and the learning. `AIConversionHook`
+  (`trackMixed` … `learnMixed`) keeps a `MixedSession` per composition: the English runs are shown as typed, each
+  Japanese run is converted on its own with the text before it as its left context (the AI's own top, not merged into
+  Mozc's conversion; genmai-90M has no token of two or more Latin letters, so it cannot write the words), the
+  part in flight is shown as its last conversion and the kana typed since. While the user types on, the last word is
+  no English word if its keys can be kana (`settled` false: 478 → 17 keys of 36,114 where Japanese showed as English
+  for a moment); the controller settles it after `mixedSettleDelay` (250 ms) and on Enter / space (`final`: letters at
+  the end are then no kana being typed). Keys in `GenmaiInputController.handleMixedKey`: shift + space goes through
+  the other readings (one change at a time on top of what was changed for the words before; the last English word
+  as Japanese first, then the cheapest); space after an English word commits the text and a space, after kana it
+  commits the text up to the last English word and types the remaining keys again as a composition of their own that
+  Mozc converts; backspace after an English word reverts the composition and types its keys without the last one
+  again (Mozc deletes a kana: two letters of docke). Keys typed again are not read one by one (`setMixedReplay`).
+  Mozc's suggestion window is hidden for such a composition (suggestions of どｃけｒ). A capital letter switches Mozc
+  to its alphanumeric mode: the session is dropped and the composition is Mozc's. Learning, where Mozc learns
+  (not incognito): a committed composition whose reading the user changed moves the cost of its words as English by
+  250 per round until the keys read that way without the change (`MixedInput.learn`), and the spellings of the kana
+  typed are counted; both in `<profile>/mixed_input.json`, cleared with the conversion history. Measured values, the
+  rejected alternatives and the known errors: `Tools/mixed-eval/README.md` (`genmai-cli mixed-eval`).
 - Tests: GenmaiClientTests (aligner, merger, settings, reading check, dictionary scorer, model installation, the hook in the real
-  session layer with `FakeAugmenter`), GenmaiGUITests (AI tab, model installation with a fake installer),
-  GenmaiMacTests (key queue, suggestion refresh), GenmaiRendererTests (`CandidatePlacement`), GenmaiAITests
+  session layer with `FakeAugmenter`, `MixedInputTests`), GenmaiGUITests (AI tab, model installation with a fake installer),
+  GenmaiMacTests (key queue, suggestion refresh, `MixedInputControllerTests`: real key events, server and hook),
+  GenmaiRendererTests (`CandidatePlacement`), GenmaiAITests
   (tokenizer, decoding, KV reuse / draft vs. plain), GenmaiAIClientTests (model-backed speculation).
 
 ## iOS (not in Mozc, except ios/ios_engine)

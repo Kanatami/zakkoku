@@ -16,6 +16,7 @@
 #                                                   downloaded by Tools/fetch_dictionary.sh from Hugging Face);
 #                                                   OssDataManager finds it via Bundle.main (the Genmai app finds
 #                                                   it next to itself)
+#   Genmai.app/Contents/Resources/english_words.tsv <- Data/mixed/english_words.tsv (the English words of `mixed_input`)
 #   Genmai.app/Contents/Resources/Genmai.app       <- GenmaiApp (config dialog, dictionary tool, word register,
 #                                                   about, error, update), named after the product so that the
 #                                                   Dock, the app switcher and Activity Monitor show "Genmai"
@@ -119,6 +120,9 @@ substitute "$UPSTREAM_SRC/mac/Info.plist" GenmaiIME "$BUNDLE_ID" \
 plutil -lint "$OUT/Contents/Info.plist" >/dev/null
 cp "$BIN_DIR/GenmaiIME" "$OUT/Contents/MacOS/GenmaiIME"
 cp "$DATA_SET" "$OUT/Contents/Resources/genmai.data"
+# Not in Mozc: the English words of `mixed_input` (MixedInput.defaultWordsPath); sources in Data/mixed/NOTICE.md.
+cp "$ROOT/Data/mixed/english_words.tsv" "$OUT/Contents/Resources/english_words.tsv"
+cp "$ROOT/Data/mixed/NOTICE.md" "$OUT/Contents/Resources/english_words_NOTICE.md"
 
 for image in "$UPSTREAM_SRC"/data/images/mac/*.tiff; do
   cp "$image" "$OUT/Contents/Resources/"

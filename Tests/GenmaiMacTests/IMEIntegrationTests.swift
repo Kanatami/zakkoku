@@ -30,13 +30,13 @@ private let kKeyCodes: [Character: Int] = [
   "-": kVK_ANSI_Minus, ",": kVK_ANSI_Comma, ".": kVK_ANSI_Period,
 ]
 
-private var ossDataAvailable: Bool {
+var ossDataAvailable: Bool {
   FileManager.default.fileExists(atPath: OssDataManager.defaultDataPath)
 }
 
 /// Runs `body` with a temporary user profile and fresh config / character form singletons.
 @MainActor
-private func withIMEEnvironment(_ body: @MainActor () async throws -> Void) async throws {
+func withIMEEnvironment(_ body: @MainActor () async throws -> Void) async throws {
   try await SystemUtil.withTempUserProfile { _ in
     try await ConfigHandler.withScopedHandlerForTesting {
       try await CharacterFormManager.withScopedManagerForTesting {
@@ -57,8 +57,9 @@ final class IMEFixture {
   private(set) var committed: [String] = []
   private var lastInsertCount = 0
 
-  init(selectedInputMode: @escaping @MainActor () -> String? = { nil }) throws {
-    backend = SessionHandlerBackend()
+  /// `aiHook`: the AI conversion hook of the server, connected to the controller as GenmaiImkInputController does.
+  init(selectedInputMode: @escaping @MainActor () -> String? = { nil }, aiHook: AIConversionHook? = nil) throws {
+    backend = aiHook.map { SessionHandlerBackend(aiHook: $0) } ?? SessionHandlerBackend()
     try #require(backend.isAvailable, "the OSS engine failed to load: \(String(describing: backend.loadError))")
     client = InProcessClient.make(backend: backend)
     textClient.bundleID = "com.example.TextEdit"
@@ -68,6 +69,16 @@ final class IMEFixture {
       selectedInputMode: selectedInputMode, urlOpener: { _ in },
       selectionRangeFallback: { NSRange(location: NSNotFound, length: 0) },
       now: { 0 }, frontmostWindow: { nil })
+    if let aiHook {
+      controller.aiSurroundingTextObserver = { [weak aiHook] text in aiHook?.noteSurroundingText(text) }
+      controller.aiConversionGate = { [weak aiHook] key in aiHook?.conversionWait(for: key) }
+      controller.aiSuggestionUpdate = { [weak aiHook] in aiHook?.suggestionUpdate() }
+      controller.aiLiveConversion = { [weak aiHook] output in aiHook?.liveConversionText(for: output) }
+      controller.aiLiveConversionEnabled = { [weak aiHook] in aiHook?.isLiveConversionEnabled ?? false }
+      controller.aiLiveCommitGate = { [weak aiHook] in aiHook?.liveCommitWait() }
+      controller.aiLiveCommit = { [weak aiHook] text in aiHook?.noteLiveCommit(text) }
+      controller.aiMixed = aiHook
+    }
     controller.activateServer(textClient)
     // The user selects "Hiragana" in the input menu.
     controller.setValue(kHiraganaModeId, client: textClient)
