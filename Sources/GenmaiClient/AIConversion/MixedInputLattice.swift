@@ -12,7 +12,7 @@ import GenmaiCore
 
 /// Mozc's romaji table (`romanji-hiragana.tsv`: input, output, pending input).
 public struct RomajiTable: Sendable {
-  private var entries: [String: (output: String, pending: Int)] = [:]
+  private var entries: [String: (output: String, pending: Int, cost: Int)] = [:]
   private var maxLength = 1
 
   public init(tsv: String) {
@@ -23,21 +23,48 @@ public struct RomajiTable: Sendable {
       guard fields[1].unicodeScalars.allSatisfy({ (0x3041...0x3096).contains($0.value) || $0.value == 0x30FC }) else {
         continue
       }
-      entries[String(fields[0])] = (String(fields[1]), fields.count > 2 ? fields[2].count : 0)
+      entries[String(fields[0])] = (String(fields[1]), fields.count > 2 ? fields[2].count : 0, 0)
       maxLength = max(maxLength, fields[0].count)
     }
   }
 
-  /// The kana the keys at `i` give and the number of keys they take (the longest entry, as the composer does).
-  func mora(at i: Int, in keys: [Character]) -> (length: Int, kana: String)? {
+  /// How the user spells each kana (the keys of an entry and how often they typed them): a spelling they do not
+  /// use for a kana they spell otherwise costs 500 × ln(times of the usual spelling / times of this one), at most
+  /// `cap`. Whoever types し as "si" does not mean し by "shi".
+  public mutating func learnStyle(_ counts: [String: Int], cap: Int = 3000) {
+    var most: [String: Int] = [:]
+    for (keys, entry) in entries where entry.pending == 0 {
+      most[entry.output] = max(most[entry.output] ?? 0, counts[keys] ?? 0)
+    }
+    for (keys, entry) in entries where entry.pending == 0 {
+      let ratio = Double((most[entry.output] ?? 0) + 1) / Double((counts[keys] ?? 0) + 1)
+      entries[keys]?.cost = min(cap, Int(AIDictionaryScorer.costPerNat * log(ratio)))
+    }
+  }
+
+  /// The kana the keys at `i` give, the number of keys they take (the longest entry, as the composer does) and the
+  /// cost of the spelling.
+  func mora(at i: Int, in keys: [Character]) -> (length: Int, kana: String, cost: Int)? {
     var length = min(maxLength, keys.count - i)
     while length > 0 {
       if let entry = entries[String(keys[i..<i + length])], length > entry.pending {
-        return (length - entry.pending, entry.output)
+        return (length - entry.pending, entry.output, entry.cost)
       }
       length -= 1
     }
     return nil
+  }
+
+  /// The cost of the spellings of `keys` read as kana from the first to the last key, nil if they are not kana.
+  func readingCost(_ keys: [Character]) -> Int? {
+    var position = 0
+    var cost = 0
+    while position < keys.count {
+      guard let mora = mora(at: position, in: keys) else { return nil }
+      position += mora.length
+      cost += mora.cost
+    }
+    return cost
   }
 }
 
@@ -85,6 +112,11 @@ public struct EnglishWordModel: Sendable {
 
   public func zipf(_ word: String) -> Double? { zipf[word] }
 
+  /// Words the frequency list does not have (names of tools), as frequent as `value`.
+  public mutating func add(_ words: some Sequence<String>, zipf value: Double) {
+    for word in words where zipf[word] == nil { zipf[word] = value }
+  }
+
   private func probability(_ a: Int, _ b: Int, _ c: Int) -> Double {
     let n = Self.symbols
     func ratio(_ count: Int32, _ context: Int32) -> Double { context == 0 ? 0 : Double(count) / Double(context) }
@@ -100,8 +132,8 @@ public struct EnglishWordModel: Sendable {
 
   /// ln of the probability of `word` (lowercase): its frequency in Japanese text, or `unknownWeight` (ln) plus its
   /// spelling.
-  func logProbability(_ word: String, unknownWeight: Double) -> Double {
-    let unknown = unknownWeight + spelling(word)
+  func logProbability(_ word: String, unknownWeight: Double, unknownScale: Double = 1) -> Double {
+    let unknown = unknownWeight + unknownScale * spelling(word)
     guard let value = zipf[word] else { return unknown }
     let known = (value - 9) * log(10)
     let top = max(known, unknown)
@@ -125,6 +157,21 @@ public struct MixedInputLattice: Sendable {
     /// Words the user wants as typed (lowercase): English at this cost wherever they fit.
     public var registered: Set<String> = []
     public var registeredCost = 3000
+    /// The spelling of a word that is not in the frequency list costs this much more per letter: a long unknown
+    /// word must not be cheaper than a known word, a particle and a shorter unknown word.
+    public var unknownScale = 1.3
+    /// Learned from the user's corrections: added to the cost of the word as English (lowercase). A word with a
+    /// bias is English wherever it is cheaper, also if it can be read as romaji.
+    public var bias: [String: Int] = [:]
+    /// One or two letters right after a digit (3m, 10gb) cost this as English.
+    public var unitCost = 1000
+    /// No word is cheaper than this as English, whatever was learned.
+    public var minimumCost = 2000
+    /// The same for a word that can be read as kana: what was learned for "go" must not take 語 away.
+    public var readableMinimumCost = 2000
+    /// A reading whose spellings cost this much or more (see `RomajiTable.learnStyle`) does not keep a word from
+    /// being English.
+    public var styleGate = 1000
     public init() {}
   }
 
@@ -139,7 +186,7 @@ public struct MixedInputLattice: Sendable {
 
   let scorer: AIDictionaryScorer
   let table: RomajiTable
-  let english: EnglishWordModel
+  public var english: EnglishWordModel
   public var tuning: Tuning
   static let maxWordKeys = 24
   static let maxKana = 40
@@ -163,26 +210,54 @@ public struct MixedInputLattice: Sendable {
 
   /// The cheapest reading of `keys` as Japanese and English spans. Keys other than letters and "-" split the input.
   public func segment(_ keys: String) -> [Span] {
+    segment(keys, banned: [], required: []).spans
+  }
+
+  /// The same with its cost, without the English words at `banned` (key offsets) and with one at each of `required`
+  /// (whatever the word is). The cost is nil if nothing reads the keys that way.
+  public func segment(_ keys: String, banned: Set<Range<Int>>, required: [Range<Int>]) -> (spans: [Span], cost: Int?) {
     var spans: [Span] = []
+    var total: Int? = 0
     var run = ""
+    var afterDigit = false
+    var offset = 0
+    func flush() {
+      let result = segmentRun(run, afterDigit: afterDigit, offset: offset, banned: banned, required: required)
+      spans += result.spans
+      total = total.flatMap { sum in result.cost.map { sum + $0 } }
+      offset += run.count
+      run = ""
+    }
     for c in keys {
       if c.isLetter && c.isASCII || c == "-" && !run.isEmpty {
         run.append(c)
       } else {
-        spans += segmentRun(run)
-        run = ""
+        flush()
+        afterDigit = c.isNumber
         spans.append(Span(english: false, symbol: true, keys: String(c), kana: ""))
+        offset += 1
       }
     }
-    return spans + segmentRun(run)
+    flush()
+    return (spans, total)
   }
 
-  private func segmentRun(_ typed: String) -> [Span] {
+  private func segmentRun(
+    _ typed: String, afterDigit: Bool, offset: Int, banned: Set<Range<Int>>, required: [Range<Int>]
+  ) -> (spans: [Span], cost: Int?) {
     // a capital letter is typed on purpose: it is not part of a reading
     let capital = typed.map(\.isUppercase)
     let k = Array(typed.lowercased())
     let n = k.count
-    guard n > 0 else { return [] }
+    guard n > 0 else { return ([], 0) }
+    let must = required.filter { $0.lowerBound >= offset && $0.upperBound <= offset + n }
+    /// Whether an arc over the keys from `a` to `b` leaves the required English words alone or is one of them.
+    func allowed(_ a: Int, _ b: Int, english: Bool) -> Bool {
+      must.allSatisfy {
+        b + offset <= $0.lowerBound || a + offset >= $0.upperBound
+          || (english && a + offset == $0.lowerBound && b + offset == $0.upperBound)
+      }
+    }
     let noun = scorer.generalNounID
     var best = [[State: (cost: Int, back: Back?)]](repeating: [:], count: n + 1)
     best[0] = [State(rid: 0, english: false): (0, nil)]
@@ -192,16 +267,20 @@ public struct MixedInputLattice: Sendable {
       // the kana from here on and the key position after each of them (0: inside the kana of one input)
       var kana: [Character] = []
       var ends: [Int] = []
+      var style: [Int] = []  // the cost of the spellings up to each kana
       var position = i
+      var spent = 0
       while position < n, kana.count < Self.maxKana, let mora = table.mora(at: position, in: k),
         !capital[position..<position + mora.length].contains(true)
       {
         // ー prolongs a kana: no reading starts with it
         if kana.isEmpty, mora.kana.first == "ー" { break }
         position += mora.length
+        spent += mora.cost
         for (index, c) in mora.kana.enumerated() {
           kana.append(c)
           ends.append(index == mora.kana.count - 1 ? position : 0)
+          style.append(spent)
         }
       }
       var incoming: [UInt16: (cost: Int, state: State)] = [:]
@@ -214,55 +293,94 @@ public struct MixedInputLattice: Sendable {
         return winner
       }
       if !kana.isEmpty {
-        for w in scorer.latticeWords(String(kana)) where ends[w.keyLength - 1] > 0 {
+        for w in scorer.latticeWords(String(kana))
+        where ends[w.keyLength - 1] > 0 && (must.isEmpty || allowed(i, ends[w.keyLength - 1], english: false)) {
           if incoming[w.lid] == nil { incoming[w.lid] = cheapest(to: w.lid) { _ in true } }
           guard let previous = incoming[w.lid] else { continue }
           let to = ends[w.keyLength - 1]
           let state = State(rid: w.rid, english: false)
-          let cost = previous.cost + w.cost
+          let cost = previous.cost + w.cost + style[w.keyLength - 1]
           if let old = best[to][state], old.cost <= cost { continue }
           best[to][state] = (cost, Back(from: i, state: previous.state, kana: String(kana[..<w.keyLength])))
         }
       }
       // a kana no word covers, as itself (keeps the right id: a gap, not a word)
-      if let first = ends.first(where: { $0 > 0 }), let length = ends.firstIndex(of: first) {
+      if let first = ends.first(where: { $0 > 0 }), let length = ends.firstIndex(of: first),
+        allowed(i, first, english: false)
+      {
         for (state, c) in states where !state.english {
-          let cost = c.cost + tuning.gapCost * (length + 1)
+          let cost = c.cost + tuning.gapCost * (length + 1) + style[length]
           if let old = best[first][state], old.cost <= cost { continue }
           best[first][state] = (cost, Back(from: i, state: state, kana: String(kana[...length])))
         }
       }
-      // an English word does not follow another one without a space
-      guard let previous = cheapest(to: noun, from: { !$0.english }) else { continue }
-      let readable = Set(ends)
-      var end = i + 1
-      while end <= min(n, i + Self.maxWordKeys), k[end - 1].isLetter {
-        defer { end += 1 }
-        let word = String(k[i..<end])
-        let isRegistered = tuning.registered.contains(word)
-        let typedOnPurpose = capital[i..<end].contains(true)
-        if readable.contains(end), !isRegistered, !typedOnPurpose,
-          word.count <= tuning.japaneseFirstLength || (english.zipf(word) ?? -1) < tuning.minZipf
-        {
-          continue
+      // a hyphen that ends an English word ("-" before a digit or the end) belongs to it
+      if k[i] == "-", i + 1 == n || k[i + 1] == "-" {
+        for (state, c) in states where state.english {
+          if let old = best[i + 1][state], old.cost <= c.cost { continue }
+          best[i + 1][state] = (c.cost, Back(from: i, state: state, kana: ""))
         }
-        let ln = english.logProbability(word, unknownWeight: tuning.unknownWeight)
-        var cost = Int(-AIDictionaryScorer.costPerNat * ln * tuning.weight) + tuning.offset
-        if isRegistered { cost = min(cost, tuning.registeredCost) }
-        cost += previous.cost + (word.count == 1 ? tuning.singleLetterCost : 0)
+      }
+      // an English word does not follow another one without a space
+      guard k[i] != "-", let previous = cheapest(to: noun, from: { !$0.english }) else { continue }
+      let readable = Set(zip(ends, style).filter { $0.1 < tuning.styleGate }.map(\.0))
+      /// Whether `word` is rather the reading of a Japanese word: short or rare as an English word.
+      func japaneseFirst(_ word: String) -> Bool {
+        word.count <= tuning.japaneseFirstLength || (english.zipf(word) ?? -1) < tuning.minZipf
+      }
+      func englishCost(_ word: String) -> Int {
+        let ln = english.logProbability(
+          word, unknownWeight: tuning.unknownWeight, unknownScale: tuning.unknownScale)
+        return Int(-AIDictionaryScorer.costPerNat * ln * tuning.weight) + tuning.offset
+      }
+      var end = i + 1
+      while end <= min(n, i + Self.maxWordKeys) {
+        defer { end += 1 }
+        if k[end - 1] == "-" {
+          // inside a word (wi-fi) only between letters
+          if end < n, k[end] != "-" { continue }
+          break
+        }
+        let word = String(k[i..<end])
+        let here = i + offset..<end + offset
+        if banned.contains(here) || !allowed(i, end, english: true) { continue }
+        let learned = tuning.bias[word]
+        let unit = afterDigit && i == 0 && word.count <= 2
+        let isRegistered = tuning.registered.contains(word) || (learned ?? 0) < 0 || must.contains(here)
+        let typedOnPurpose = capital[i..<end].contains(true)
+        let parts = word.split(separator: "-").map(String.init)
+        var cost: Int
+        if parts.count > 1 {
+          // ko-do is こーど: a word with a hyphen is English if each of its parts is
+          if !isRegistered, !typedOnPurpose,
+            parts.contains(where: { (table.readingCost(Array($0)) ?? Int.max) < tuning.styleGate && japaneseFirst($0) })
+          {
+            continue
+          }
+          cost = parts.reduce(0) { $0 + englishCost($1) }
+        } else {
+          if readable.contains(end), !isRegistered, !typedOnPurpose, japaneseFirst(word) { continue }
+          cost = englishCost(word)
+        }
+        if tuning.registered.contains(word) { cost = min(cost, tuning.registeredCost) }
+        if unit { cost = min(cost, tuning.unitCost) } else if word.count == 1 { cost += tuning.singleLetterCost }
+        let floor = readable.contains(end) ? tuning.readableMinimumCost : tuning.minimumCost
+        cost = previous.cost + max(cost + (learned ?? 0), floor)
         let state = State(rid: noun, english: true)
         if let old = best[end][state], old.cost <= cost { continue }
         best[end][state] = (cost, Back(from: i, state: previous.state, kana: ""))
       }
     }
     guard
-      var state = best[n].min(by: {
+      let last = best[n].min(by: {
         $0.value.cost + scorer.transitionCost($0.key.rid, 0) < $1.value.cost + scorer.transitionCost($1.key.rid, 0)
-      })?.key
+      })
     else {
       // keys no arc reads (a symbol): as typed
-      return [Span(english: true, keys: typed, kana: "")]
+      return ([Span(english: true, keys: typed, kana: "")], nil)
     }
+    var state = last.key
+    let total = last.value.cost + scorer.transitionCost(state.rid, 0)
     var spans: [Span] = []
     var position = n
     while position > 0, let back = best[position][state]?.back {
@@ -270,12 +388,14 @@ public struct MixedInputLattice: Sendable {
         english: state.english, keys: String(Array(typed)[back.from..<position]), kana: back.kana)
       if let last = spans.last, !last.english, !piece.english {
         spans[spans.count - 1] = Span(english: false, keys: piece.keys + last.keys, kana: piece.kana + last.kana)
+      } else if let last = spans.last, last.english, piece.english, last.keys.allSatisfy({ $0 == "-" }) {
+        spans[spans.count - 1] = Span(english: true, keys: piece.keys + last.keys, kana: "")
       } else {
         spans.append(piece)
       }
       position = back.from
       state = back.state
     }
-    return spans.reversed()
+    return (spans.reversed(), total)
   }
 }
