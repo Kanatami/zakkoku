@@ -502,6 +502,9 @@ case "import-history":
 case "import-words":
   runImportWords(args)
 
+case "mixed-eval":
+  runMixedEval(args)
+
 case "typo-eval":
   await runTypoEval(args)
 

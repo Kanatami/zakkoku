@@ -450,6 +450,9 @@ public final class AIDictionaryScorer: Sendable {
     }
   }
 
+  /// The id of a general noun (`MixedInputLattice`: an English word connects like one).
+  var generalNounID: UInt16 { posMatcher.getGeneralNounId() }
+
   func transitionCost(_ rid: UInt16, _ lid: UInt16) -> Int {
     connector.getTransitionCost(rid, lid)
   }
