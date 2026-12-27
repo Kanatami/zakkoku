@@ -14,6 +14,8 @@ import GenmaiCore
 public struct RomajiTable: Sendable {
   private var entries: [String: (output: String, pending: Int, cost: Int)] = [:]
   private var maxLength = 1
+  /// the beginnings of the entries (k, ky): keys of a kana still being typed
+  private var prefixes: Set<String> = []
 
   public init(tsv: String) {
     for line in tsv.split(whereSeparator: \.isNewline) {
@@ -25,6 +27,7 @@ public struct RomajiTable: Sendable {
       }
       entries[String(fields[0])] = (String(fields[1]), fields.count > 2 ? fields[2].count : 0, 0)
       maxLength = max(maxLength, fields[0].count)
+      for length in 1..<fields[0].count { prefixes.insert(String(fields[0].prefix(length))) }
     }
   }
 
@@ -53,6 +56,48 @@ public struct RomajiTable: Sendable {
       length -= 1
     }
     return nil
+  }
+
+  /// The entries `keys` are typed with, read as kana from the first key on (letters that give no kana are left
+  /// out): what `learnStyle` counts.
+  func spellings(_ keys: [Character]) -> [String] {
+    var result: [String] = []
+    var position = 0
+    while position < keys.count {
+      var length = min(maxLength, keys.count - position)
+      var found = false
+      while length > 0 {
+        let input = String(keys[position..<position + length])
+        if let entry = entries[input], length > entry.pending {
+          if entry.pending == 0 { result.append(input) }
+          position += length - entry.pending
+          found = true
+          break
+        }
+        length -= 1
+      }
+      if !found { position += 1 }
+    }
+    return result
+  }
+
+  /// Whether `keys` at the end of the input can still become a kana (k, ky, n).
+  func isPending(_ keys: some Collection<Character>) -> Bool {
+    prefixes.contains(String(keys))
+  }
+
+  /// Whether `keys` at the end of the input may be kana being typed: kana in spellings that cost less than `gate`,
+  /// then at most the beginning of another one (dear: であ and r).
+  func isTypingReadable(_ keys: [Character], gate: Int) -> Bool {
+    var position = 0
+    var cost = 0
+    while position < keys.count {
+      if keys.count - position <= 3, isPending(keys[position...]) { break }
+      guard let mora = mora(at: position, in: keys) else { return false }
+      position += mora.length
+      cost += mora.cost
+    }
+    return cost < gate
   }
 
   /// The cost of the spellings of `keys` read as kana from the first to the last key, nil if they are not kana.
@@ -172,6 +217,13 @@ public struct MixedInputLattice: Sendable {
     /// A reading whose spellings cost this much or more (see `RomajiTable.learnStyle`) does not keep a word from
     /// being English.
     public var styleGate = 1000
+    /// The cost of keys at the end of the input that are the beginning of a kana (きょうはt).
+    public var pendingCost = 0
+    /// A word right after a space that follows an English word is rather English too: it costs this much less.
+    public var afterSpaceBonus = 0
+    /// English words nobody knows (not in the frequency list, not learned) of fewer letters than this are rather
+    /// typing errors (`isConfident`).
+    public var minUnknownLength = 4
     public init() {}
   }
 
@@ -182,10 +234,20 @@ public struct MixedInputLattice: Sendable {
     public var keys: String
     /// the reading of a Japanese span
     public var kana: String
+    /// keys at the end of a Japanese span that are the beginning of a kana (not part of `kana`)
+    public var pending = ""
+
+    public init(english: Bool, symbol: Bool = false, keys: String, kana: String, pending: String = "") {
+      self.english = english
+      self.symbol = symbol
+      self.keys = keys
+      self.kana = kana
+      self.pending = pending
+    }
   }
 
   let scorer: AIDictionaryScorer
-  let table: RomajiTable
+  public var table: RomajiTable
   public var english: EnglishWordModel
   public var tuning: Tuning
   static let maxWordKeys = 24
@@ -201,6 +263,8 @@ public struct MixedInputLattice: Sendable {
   private struct State: Hashable {
     var rid: UInt16
     var english: Bool
+    /// reached by keys still being typed
+    var pending = false
   }
   private struct Back {
     var from: Int
@@ -213,16 +277,42 @@ public struct MixedInputLattice: Sendable {
     segment(keys, banned: [], required: []).spans
   }
 
+  /// Whether `word` (lowercase) is an English word somebody knows: in the frequency list, registered or learned.
+  public func isKnown(_ word: String) -> Bool {
+    english.zipf(word) != nil || tuning.registered.contains(word) || (tuning.bias[word] ?? 0) < 0
+  }
+
+  /// Whether the English spans of a reading are worth showing: one of them is a known word, has a capital letter
+  /// or at least `minUnknownLength` letters. A few unknown letters among kana are a typing error (ながsくして).
+  public func isConfident(_ spans: [Span]) -> Bool {
+    spans.contains { span in
+      span.english && !span.symbol
+        && (span.keys.count >= tuning.minUnknownLength || span.keys.contains(where: \.isUppercase)
+          || isKnown(span.keys.lowercased()))
+    }
+  }
+
   /// The same with its cost, without the English words at `banned` (key offsets) and with one at each of `required`
   /// (whatever the word is). The cost is nil if nothing reads the keys that way.
-  public func segment(_ keys: String, banned: Set<Range<Int>>, required: [Range<Int>]) -> (spans: [Span], cost: Int?) {
+  ///
+  /// `typing`: the input is still being typed, so letters at its end may be the beginning of a kana (`Span.pending`).
+  /// `settled`: the user paused or commits; while they type on, the last word is not English if its keys can be
+  /// kana (dear before であ and る: without this, the text of every seventieth key showed English for a moment).
+  /// `afterEnglish`: the text before the input ends with an English word and a space.
+  public func segment(
+    _ keys: String, banned: Set<Range<Int>>, required: [Range<Int>], typing: Bool = false, settled: Bool = true,
+    afterEnglish: Bool = false
+  ) -> (spans: [Span], cost: Int?) {
     var spans: [Span] = []
     var total: Int? = 0
     var run = ""
     var afterDigit = false
+    var afterSpace = afterEnglish
     var offset = 0
-    func flush() {
-      let result = segmentRun(run, afterDigit: afterDigit, offset: offset, banned: banned, required: required)
+    func flush(last: Bool) {
+      let result = segmentRun(
+        run, afterDigit: afterDigit, afterSpace: afterSpace, typing: typing && last,
+        settled: settled || !typing || !last, offset: offset, banned: banned, required: required)
       spans += result.spans
       total = total.flatMap { sum in result.cost.map { sum + $0 } }
       offset += run.count
@@ -232,18 +322,20 @@ public struct MixedInputLattice: Sendable {
       if c.isLetter && c.isASCII || c == "-" && !run.isEmpty {
         run.append(c)
       } else {
-        flush()
+        flush(last: false)
         afterDigit = c.isNumber
+        afterSpace = c == " " && (spans.last.map { $0.english && !$0.symbol } ?? afterSpace)
         spans.append(Span(english: false, symbol: true, keys: String(c), kana: ""))
         offset += 1
       }
     }
-    flush()
+    flush(last: true)
     return (spans, total)
   }
 
   private func segmentRun(
-    _ typed: String, afterDigit: Bool, offset: Int, banned: Set<Range<Int>>, required: [Range<Int>]
+    _ typed: String, afterDigit: Bool, afterSpace: Bool, typing: Bool, settled: Bool, offset: Int,
+    banned: Set<Range<Int>>, required: [Range<Int>]
   ) -> (spans: [Span], cost: Int?) {
     // a capital letter is typed on purpose: it is not part of a reading
     let capital = typed.map(\.isUppercase)
@@ -314,6 +406,15 @@ public struct MixedInputLattice: Sendable {
           best[first][state] = (cost, Back(from: i, state: state, kana: String(kana[...length])))
         }
       }
+      // keys of a kana still being typed, at the end of the input
+      if typing, n - i <= 3, table.isPending(Array(k[i...])), allowed(i, n, english: false) {
+        for (state, c) in states {
+          let cost = c.cost + tuning.pendingCost
+          let to = State(rid: state.rid, english: false, pending: true)
+          if let old = best[n][to], old.cost <= cost { continue }
+          best[n][to] = (cost, Back(from: i, state: state, kana: ""))
+        }
+      }
       // a hyphen that ends an English word ("-" before a digit or the end) belongs to it
       if k[i] == "-", i + 1 == n || k[i + 1] == "-" {
         for (state, c) in states where state.english {
@@ -344,9 +445,16 @@ public struct MixedInputLattice: Sendable {
         let word = String(k[i..<end])
         let here = i + offset..<end + offset
         if banned.contains(here) || !allowed(i, end, english: true) { continue }
+        // the last word while the user types on: kana, if its keys can be
+        if !settled, n - end <= 3, !must.contains(here), !capital[i..<end].contains(true),
+          table.isTypingReadable(Array(k[i...]), gate: tuning.styleGate)
+        {
+          continue
+        }
         let learned = tuning.bias[word]
         let unit = afterDigit && i == 0 && word.count <= 2
-        let isRegistered = tuning.registered.contains(word) || (learned ?? 0) < 0 || must.contains(here)
+        let first = afterSpace && i == 0
+        let isRegistered = tuning.registered.contains(word) || (learned ?? 0) < 0 || must.contains(here) || first
         let typedOnPurpose = capital[i..<end].contains(true)
         let parts = word.split(separator: "-").map(String.init)
         var cost: Int
@@ -365,7 +473,7 @@ public struct MixedInputLattice: Sendable {
         if tuning.registered.contains(word) { cost = min(cost, tuning.registeredCost) }
         if unit { cost = min(cost, tuning.unitCost) } else if word.count == 1 { cost += tuning.singleLetterCost }
         let floor = readable.contains(end) ? tuning.readableMinimumCost : tuning.minimumCost
-        cost = previous.cost + max(cost + (learned ?? 0), floor)
+        cost = previous.cost + max(cost + (learned ?? 0) - (first ? tuning.afterSpaceBonus : 0), floor)
         let state = State(rid: noun, english: true)
         if let old = best[end][state], old.cost <= cost { continue }
         best[end][state] = (cost, Back(from: i, state: previous.state, kana: ""))
@@ -384,10 +492,12 @@ public struct MixedInputLattice: Sendable {
     var spans: [Span] = []
     var position = n
     while position > 0, let back = best[position][state]?.back {
-      let piece = Span(
+      var piece = Span(
         english: state.english, keys: String(Array(typed)[back.from..<position]), kana: back.kana)
+      if state.pending { piece.pending = piece.keys }
       if let last = spans.last, !last.english, !piece.english {
-        spans[spans.count - 1] = Span(english: false, keys: piece.keys + last.keys, kana: piece.kana + last.kana)
+        spans[spans.count - 1] = Span(
+          english: false, keys: piece.keys + last.keys, kana: piece.kana + last.kana, pending: last.pending)
       } else if let last = spans.last, last.english, piece.english, last.keys.allSatisfy({ $0 == "-" }) {
         spans[spans.count - 1] = Span(english: true, keys: piece.keys + last.keys, kana: "")
       } else {

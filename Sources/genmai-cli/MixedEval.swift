@@ -55,6 +55,10 @@ func runMixedEval(_ arguments: [String]) {
   let minimumCost = option("--minimum-cost").flatMap(Int.init)
   let showErrors = flag("--errors")
   let alternatives = flag("--alternatives")
+  let confident = flag("--confident")
+  let typing = flag("--typing")
+  let prefixes = flag("--prefixes")
+  let settled = flag("--settled")
   let liberalOffset = option("--liberal-offset").flatMap(Int.init) ?? -2500
   let gaps = numbers("--gap-cost", Double(standard.gapCost))
   let registered = option("--registered")
@@ -96,6 +100,8 @@ func runMixedEval(_ arguments: [String]) {
   }
   lattice.tuning.gapCost = Int(gaps[0])
   if let minimumCost { lattice.tuning.minimumCost = minimumCost }
+  if let bonus = option("--after-space-bonus").flatMap(Int.init) { lattice.tuning.afterSpaceBonus = bonus }
+  if let cost = option("--pending-cost").flatMap(Int.init) { lattice.tuning.pendingCost = cost }
   if let readableMinimum { lattice.tuning.readableMinimumCost = readableMinimum }
   if let extraWords {
     lattice.english.add(text(extraWords).split(whereSeparator: \.isNewline).map { $0.lowercased() }, zipf: extraZipf)
@@ -215,10 +221,54 @@ func runMixedEval(_ arguments: [String]) {
               var exact = 0
               var falseEnglish = 0
               var missedEnglish = 0
+              var prefixCount = 0
+              var prefixWrong = 0
               let start = Date()
               written = []
               for item in items {
-                let spans = lattice.segment(item.keys)
+                var spans = lattice.segment(item.keys, banned: [], required: [], typing: typing).spans
+                // what the IME shows: unknown letters among kana are no English (`isConfident`)
+                if confident, !lattice.isConfident(spans) {
+                  spans = spans.map {
+                    $0.english && !$0.symbol ? MixedInputLattice.Span(english: false, keys: $0.keys, kana: $0.keys) : $0
+                  }
+                }
+                if prefixes {
+                  // every beginning of the item as it is typed: how often English shows where the item has none
+                  let keys = Array(item.keys)
+                  let gold = Array(item.labels)
+                  for length in 1..<keys.count {
+                    let part = lattice.segment(
+                      String(keys[..<length]), banned: [], required: [], typing: true, settled: settled
+                    ).spans
+                    guard lattice.isConfident(part) || !confident else {
+                      prefixCount += 1
+                      continue
+                    }
+                    prefixCount += 1
+                    var position = 0
+                    var wrong = false
+                    for span in part {
+                      // English over keys of a Japanese word, other than the last word being typed
+                      if span.english, !span.symbol,
+                        gold[position..<position + span.keys.count].allSatisfy({ $0 == "J" })
+                      {
+                        wrong = true
+                      }
+                      position += span.keys.count
+                    }
+                    if wrong {
+                      prefixWrong += 1
+                      if showErrors {
+                        print(
+                          "   … "
+                            + part.suffix(3).map {
+                              $0.symbol ? $0.keys : $0.english ? "[\($0.keys)]" : $0.kana + $0.pending
+                            }.joined(separator: " "))
+                      }
+                    }
+                  }
+                }
                 let labels = labelsOf(spans)
                 let pairs = zip(labels, item.labels)
                 let wrongE = pairs.contains { $0 == "E" && $1 == "J" }
@@ -278,6 +328,7 @@ func runMixedEval(_ arguments: [String]) {
                   name, weight, Int(offset), zipf, unknown, scale, exact, items.count,
                   Double(exact) / Double(max(items.count, 1)) * 100, falseEnglish, missedEnglish,
                   Date().timeIntervalSince(start) * 1000 / Double(max(items.count, 1))))
+              if prefixes { print("   beginnings with English over Japanese keys: \(prefixWrong)/\(prefixCount)") }
             }
           }
         }
