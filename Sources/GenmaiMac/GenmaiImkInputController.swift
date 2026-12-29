@@ -249,8 +249,11 @@ open class GenmaiImkInputController: IMKInputController {
           ?? GenmaiInputController.defaultMarkAttributes(style)
       },
       selectionRangeFallback: { [weak self] in
-        guard let self else { return NSRange(location: NSNotFound, length: 0) }
-        return self.superSelectionRange()
+        // What `[super selectionRange]` answers: the end of the composed string. Not asked from the super class:
+        // its implementation calls `composedString:` with a sender that can be a released object (commitComposition
+        // from the application), and the Swift method retains its argument (EXC_BREAKPOINT in
+        // swift_unknownObjectRetain; the Objective-C method of Mozc does not touch it).
+        NSRange(location: self?.coreStorage?.composedString.length ?? NSNotFound, length: 0)
       })
     if let aiHook = environment.aiHook {
       core.aiSurroundingTextObserver = { [weak aiHook] text in aiHook?.noteSurroundingText(text) }
@@ -269,8 +272,6 @@ open class GenmaiImkInputController: IMKInputController {
     coreStorage = core
     imkMenu = makeMenu()
   }
-
-  private func superSelectionRange() -> NSRange { super.selectionRange() }
 
   /// Runs `body` on the main actor with the IMK client object `sender`. InputMethodKit calls the controller on the
   /// main thread (`assumeIsolated` traps otherwise); the SDK just does not say so. The client proxy and some results
