@@ -8,7 +8,7 @@
 #                                                   (+ AI conversion hook, Core ML). The genmai model is not
 #                                                   bundled: the settings (tab "AI") download it to
 #                                                   ~/Library/Application Support/Zakkoku/model.
-#   Zakkoku.app/Contents/Resources/*.tiff, *.icns   <- data/images/mac (input mode icons, product icon, logo)
+#   Zakkoku.app/Contents/Resources/*.tiff           <- data/images/mac (input mode icons; no product icon)
 #   Zakkoku.app/Contents/Resources/{English,Japanese}.lproj/InfoPlist.strings
 #   Zakkoku.app/Contents/Resources/credits_en.html  <- data/installer/credits_en.html (+ Tools/assets/
 #                                                   credits_extended.html for the optimized / extended sets)
@@ -115,9 +115,8 @@ substitute "$UPSTREAM_SRC/mac/Info.plist" $EXECUTABLE_NAME "$BUNDLE_ID" \
 # The display name shown in the input menu.
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $DISPLAY_NAME_EN" "$OUT/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $DISPLAY_NAME_EN" "$OUT/Contents/Info.plist"
-# The icon: Assets.car (Icon Composer, macOS 26+: the system draws the shape and the glass) with the .icns as the
-# fallback for macOS 15 (Tools/make_icon.swift makes both).
-/usr/libexec/PlistBuddy -c "Add :CFBundleIconName string zakkoku" "$OUT/Contents/Info.plist"
+# No icon of its own (Genmai has one: 玄): the system shows its generic application icon.
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$OUT/Contents/Info.plist"
 plutil -lint "$OUT/Contents/Info.plist" >/dev/null
 cp "$BIN_DIR/GenmaiIME" "$OUT/Contents/MacOS/$EXECUTABLE_NAME"
 cp "$DATA_SET" "$OUT/Contents/Resources/genmai.data"
@@ -128,9 +127,6 @@ cp "$ROOT/Data/mixed/NOTICE.md" "$OUT/Contents/Resources/english_words_NOTICE.md
 for image in "$UPSTREAM_SRC"/data/images/mac/*.tiff; do
   cp "$image" "$OUT/Contents/Resources/"
 done
-cp "$ROOT/Tools/assets/zakkoku.icns" "$OUT/Contents/Resources/product_icon.icns"
-cp "$ROOT/Tools/assets/zakkoku.car" "$OUT/Contents/Resources/Assets.car"
-cp "$ROOT/Tools/assets/product_logo.png" "$OUT/Contents/Resources/product_logo.png"
 if [[ -f $UPSTREAM_SRC/data/installer/credits_en.html ]]; then
   if [[ ${DATA_SET:t} == genmai.data ]]; then
     cp "$UPSTREAM_SRC/data/installer/credits_en.html" "$OUT/Contents/Resources/"
@@ -158,10 +154,6 @@ done
 TOOL=$OUT/Contents/Resources/$PRODUCT_NAME.app
 mkdir -p "$TOOL/Contents/MacOS" "$TOOL/Contents/Resources"
 cp "$BIN_DIR/GenmaiApp" "$TOOL/Contents/MacOS/$PRODUCT_NAME"
-# The settings icon: 雑 with a gear badge.
-cp "$ROOT/Tools/assets/zakkoku-settings.icns" "$TOOL/Contents/Resources/product_icon.icns"
-cp "$ROOT/Tools/assets/zakkoku-settings.car" "$TOOL/Contents/Resources/Assets.car"
-cp "$ROOT/Tools/assets/product_logo.png" "$TOOL/Contents/Resources/product_logo.png"
 cat >| "$TOOL/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -176,10 +168,6 @@ cat >| "$TOOL/Contents/Info.plist" <<PLIST
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>$PRODUCT_NAME</string>
-	<key>CFBundleIconFile</key>
-	<string>product_icon.icns</string>
-	<key>CFBundleIconName</key>
-	<string>zakkoku-settings</string>
 	<key>CFBundleIdentifier</key>
 	<string>$BUNDLE_ID.Tool</string>
 	<key>CFBundleInfoDictionaryVersion</key>

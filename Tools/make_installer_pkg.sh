@@ -25,8 +25,8 @@
 # installing to /Library/Input Methods.
 #
 # Installer UI (not in Mozc): productbuild --resources gets Tools/installer/Resources ({en,ja}.lproj welcome /
-# conclusion pages, referenced by distribution.xml) plus background.tiff, the app icon (128 pt, 1x and 2x) made
-# here from Tools/assets/zakkoku.icns and shown at the bottom left of the Installer window in both appearances.
+# conclusion pages, referenced by distribution.xml). Genmai also shows its icon in the Installer window; Zakkoku has
+# no icon.
 #
 # Signing and notarization (not in Mozc's script): by default the app bundles are ad-hoc signed by the bundle
 # scripts and the .pkg is unsigned (an ad-hoc signature does not exist for packages). An unsigned package that was
@@ -170,11 +170,7 @@ done
 
 echo "==> installer resources"
 RESOURCES=$WORK/resources
-ICONSET=$WORK/zakkoku.iconset
 ditto "$INSTALLER_SRC/Resources" "$RESOURCES"
-iconutil --convert iconset --output "$ICONSET" "$ROOT/Tools/assets/zakkoku.icns"
-tiffutil -cathidpicheck "$ICONSET/icon_128x128.png" "$ICONSET/icon_128x128@2x.png" \
-  -out "$RESOURCES/background.tiff" >/dev/null 2>&1
 for page in "$RESOURCES"/*.lproj/*.html; do
   xmllint --html --noout "$page"
 done

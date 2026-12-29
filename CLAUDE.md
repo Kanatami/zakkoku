@@ -5,7 +5,7 @@ mixed Japanese / English input and the other parts marked "not in Genmai" or des
 What the user sees and what identifies the installation is "Zakkoku": the product name (`GenmaiConst.kProductPrefix`),
 `Zakkoku.app` with the executable `ZakkokuIME`, the bundle id `io.github.kanatami.zakkoku.inputmethod.Japanese`, the
 profile `~/Library/Application Support/Zakkoku`, the caches, the IMK connection name (`Zakkoku_1_Connection`, also in
-`Tools/GenmaiIME.entitlements`), the update check (`Kanatami/zakkoku`) and the icons (雑). The names inside the code
+`Tools/GenmaiIME.entitlements`), and the update check (`Kanatami/zakkoku`). It has no application icon. The names inside the code
 are Genmai's and stay so that its changes can be merged: modules and types (`GenmaiClient`, …), SwiftPM products
 (`GenmaiIME`, `genmai-cli`), `genmai.data`, the `GENMAI_*` environment variables, the model (`genmai-90M`). Below,
 "Genmai" and "genmai" mean this code.
@@ -643,10 +643,10 @@ table; use "…" and "ユーザー".
   facing copyright is "Copyright © 2026 Kanatami. Based on Genmai, © 2026 subdiox."; Mozc's license notices stay in `credits_en.html` (linked from the
   About dialog; required by Mozc's BSD license). Google-only features (usage statistics upload, uninstall survey)
   were removed.
-- Icons (Tools/make_icon.swift → Tools/assets): the input method's 雑 icon (Genmai's is 玄 on brown), the app's with a gear badge, the
-  uninstaller's with a trash badge; same glyph (Hiragino Mincho ProN W6), colors and shape. Each bundle gets an
-  Icon Composer `Assets.car` (`CFBundleIconName`, macOS 26+: the system draws shape and glass) and an `.icns` on
-  the macOS icon grid (`CFBundleIconFile`, macOS 15).
+- Icons: none (the user did not want one). The bundles have no `CFBundleIconFile` / `CFBundleIconName`, so the
+  system's generic application icon shows in the About, welcome, update and uninstaller windows. Genmai draws its 玄
+  icons with `Tools/make_icon.swift`; the script and its output were removed here. The menu bar icons of the input
+  modes are Mozc's (`data/images/mac/*.tiff`).
 - Installation: postinstall registers Genmai and requests all default modes in the console user's GUI session.
   A second process checks the enabled modes. macOS may require approval in Keyboard settings. After
   uninstalling, logging out is enough (the uninstaller offers "Log Out Now"; no restart).

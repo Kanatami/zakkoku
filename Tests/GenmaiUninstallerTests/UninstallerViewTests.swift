@@ -20,7 +20,7 @@ import Testing
       case .failed(.removal): .failed("rm")
       default: .success
       }
-    let icon = NSImage(contentsOf: Self.repositoryRoot.appending(path: "Tools/assets/zakkoku.icns")) ?? NSImage()
+    let icon = NSImage()
     let install = try FakeInstall()
     try install.makeBundle("Library/Input Methods/Zakkoku.app", identifier: UninstallerLayout.kBundleIdentifier)
     try UninstallerUserDataTests.makeProfile(install)

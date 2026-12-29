@@ -2,7 +2,7 @@
 # Builds the uninstaller app build/UninstallZakkoku.app from the SwiftPM product GenmaiUninstaller.
 #
 # Mirrors the uninstaller_macos rule of mac/BUILD.bazel (bundle UninstallZakkoku.app, infoplist
-# mac/Uninstaller/Info.plist, icon product_icon.icns). The xib dialogs are a SwiftUI window compiled into the
+# mac/Uninstaller/Info.plist; without its icon). The xib dialogs are a SwiftUI window compiled into the
 # executable, so there is no Dialogs.nib and NSMainNibFile is dropped from the Info.plist. Upstream's
 # {English,Japanese}.lproj/InfoPlist.strings (which name Mozc) are replaced by Genmai's own {en,ja}.lproj
 # names. The bundle is ad-hoc code signed, or with CODESIGN_IDENTITY (Developer ID, hardened runtime, timestamp).
@@ -55,16 +55,13 @@ PLIST=$OUT/Contents/Info.plist
 /usr/libexec/PlistBuddy -c "Add :CFBundleName string $APP_NAME" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $SHORT_VERSION" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 15.0" "$PLIST"
-/usr/libexec/PlistBuddy -c "Add :CFBundleIconName string zakkoku-uninstaller" "$PLIST"
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$PLIST" 2>/dev/null || true  # no icon of its own
 /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations array" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations:0 string en" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations:1 string ja" "$PLIST"
 plutil -lint "$PLIST" >/dev/null
 
 cp "$BIN_DIR/GenmaiUninstaller" "$OUT/Contents/MacOS/ZakkokuUninstaller"
-# The uninstaller icon: 玄 with a trash badge (Assets.car on macOS 26+, the .icns before).
-cp "$ROOT/Tools/assets/zakkoku-uninstaller.icns" "$OUT/Contents/Resources/product_icon.icns"
-cp "$ROOT/Tools/assets/zakkoku-uninstaller.car" "$OUT/Contents/Resources/Assets.car"
 # The localized app name (Finder, Dock, menu bar); keep in sync with UninstallerStrings.windowTitle.
 write_info_plist_strings() {
   mkdir -p "$OUT/Contents/Resources/$1.lproj"
