@@ -10,7 +10,7 @@
   </array>
   <key>com.apple.security.temporary-exception.mach-register.global-name</key>
   <array>
-    <string>Zakkoku_1_Connection</string>
+    <string>io.github.kanatami.zakkoku.inputmethod.Japanese_Connection</string>
   </array>
 </dict>
 </plist>

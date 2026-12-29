@@ -4,8 +4,9 @@ Zakkoku is made from Genmai (https://github.com/subdiox/genmai-ime): the live co
 mixed Japanese / English input and the other parts marked "not in Genmai" or described in `AGENTS.md` are added.
 What the user sees and what identifies the installation is "Zakkoku": the product name (`GenmaiConst.kProductPrefix`),
 `Zakkoku.app` with the executable `ZakkokuIME`, the bundle id `io.github.kanatami.zakkoku.inputmethod.Japanese`, the
-profile `~/Library/Application Support/Zakkoku`, the caches, the IMK connection name (`Zakkoku_1_Connection`, also in
-`Tools/GenmaiIME.entitlements`), and the update check (`Kanatami/zakkoku`). It has no application icon. The names inside the code
+profile `~/Library/Application Support/Zakkoku`, the caches, the IMK connection name (`<bundle id>_Connection`, also in
+`Tools/GenmaiIME.entitlements`; macOS 27 does not start an input method with another name on demand and sandboxed
+applications cannot reach it), and the update check (`Kanatami/zakkoku`). It has no application icon. The names inside the code
 are Genmai's and stay so that its changes can be merged: modules and types (`GenmaiClient`, …), SwiftPM products
 (`GenmaiIME`, `genmai-cli`), `genmai.data`, the `GENMAI_*` environment variables, the model (`genmai-90M`). Below,
 "Genmai" and "genmai" mean this code.

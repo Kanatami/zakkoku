@@ -115,6 +115,17 @@ substitute "$UPSTREAM_SRC/mac/Info.plist" $EXECUTABLE_NAME "$BUNDLE_ID" \
 # The display name shown in the input menu.
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $DISPLAY_NAME_EN" "$OUT/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $DISPLAY_NAME_EN" "$OUT/Contents/Info.plist"
+# Not in Mozc (`${PRODUCT_NAME}_1_Connection`): the IMK connection is named after the bundle identifier. macOS 27
+# refuses other names ("Refusing connection name for bundle: unrecognized 'InputMethodConnectionName' value" from
+# imklaunchagent): it then does not start the input method on demand ("LaunchInputMethod() Error, status=-50",
+# "NO Endpoint") and sandboxed applications (LINE) get no connection to it. The name is also in
+# Tools/GenmaiIME.entitlements (mach-register); the IME reads it from Info.plist.
+CONNECTION_NAME=${BUNDLE_ID}_Connection
+/usr/libexec/PlistBuddy -c "Set :InputMethodConnectionName $CONNECTION_NAME" "$OUT/Contents/Info.plist"
+if ! grep -q "<string>$CONNECTION_NAME</string>" "$ROOT/Tools/GenmaiIME.entitlements"; then
+  echo "error: Tools/GenmaiIME.entitlements does not allow the connection name $CONNECTION_NAME" >&2
+  exit 1
+fi
 # No icon of its own (Genmai has one: 玄): the system shows its generic application icon.
 /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$OUT/Contents/Info.plist"
 plutil -lint "$OUT/Contents/Info.plist" >/dev/null
