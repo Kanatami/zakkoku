@@ -668,11 +668,14 @@ table; use "…" and "ユーザー".
   requests (release build with `-enable-testing`: debug tests took 45 minutes on the runner; code that must hold in
   debug builds only is not checked there) (xcode-27 runner, default Xcode 27; the data sets are built and cached, model tests skip).
   The local Xcode can be newer than the runner's: code that compiles here can still fail there.
-- Releases: GitHub releases of Kanatami/zakkoku (none yet; Genmai's are in subdiox/genmai-ime), tag vX.Y.Z
-  (= `kProductVersion`), asset `Zakkoku.pkg` (the update check takes any `.pkg`), so
+- Releases: GitHub releases of Kanatami/zakkoku (Genmai's are in subdiox/genmai-ime), tag vX.Y.Z
+  (= `kProductVersion`; Zakkoku counts its own versions from 0.1.0, which is made from Genmai 1.3.0), asset `Zakkoku.pkg` (the update check takes any `.pkg`), so
   `releases/latest/download/Zakkoku.pkg` is always the newest package.
-  Bump `kProductVersion`, commit, push, then publish the release `vX.Y.Z` (github.com, or
-  `Tools/make_release.sh --publish`, which tags and creates it); the GitHub Actions workflow
+  Zakkoku has no Developer ID: bump `kProductVersion`, commit, push, build the package with `Tools/make_release.sh`
+  (ad-hoc signed bundles, unsigned package) and publish it with `Tools/make_release.sh --publish --notes <file>`
+  (tags HEAD and creates the release with the package). A downloaded unsigned package is refused by Gatekeeper
+  until the quarantine attribute is removed (`xattr -d com.apple.quarantine`, README). GitHub Actions is off in the
+  repository. What follows is Genmai's way, kept for the day there is a Developer ID: the GitHub Actions workflow
   `.github/workflows/release.yml` (on `release: published`) calls the single job in `.github/workflows/ci.yml`.
   After CI passes, that same runner signs and notarizes with `Tools/make_installer_pkg.sh --release` and
   attaches `Zakkoku.pkg`. Manual CI runs only run checks. Until the package is attached the update check skips the

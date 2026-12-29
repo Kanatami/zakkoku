@@ -65,7 +65,28 @@ macOS 用の日本語入力。[Genmai](https://github.com/subdiox/genmai-ime) 1.
 
 ## インストール
 
-Apple シリコンの Mac と Xcode 26 以降が必要。動作を確かめたのは macOS 27 だけ（Genmai は macOS 15 以降に対応）。
+Apple シリコンの Mac が必要。動作を確かめたのは macOS 27 だけ（Genmai は macOS 15 以降に対応）。
+
+### インストーラーで入れる
+
+1. [リリース](https://github.com/Kanatami/zakkoku/releases/latest)の `Zakkoku.pkg` を取得して開く。Apple の署名と公証を
+   受けていないので、ブラウザで落としたものは macOS に止められる。ターミナルで取得すれば、そのまま開ける
+
+   ```sh
+   curl -LO https://github.com/Kanatami/zakkoku/releases/latest/download/Zakkoku.pkg
+   open Zakkoku.pkg
+   ```
+
+   ブラウザで落とした場合は、`xattr -d com.apple.quarantine ~/Downloads/Zakkoku.pkg` のあとで開く
+
+2. システム設定の「キーボード」→「入力ソース」で、日本語の「ひらがな (Zakkoku)」を足す。macOS 27 で足せないときは、
+   このリポジトリを取得して `Tools/input-source/use-zakkoku.sh` を実行する（Xcode のコマンドラインツールが要る）
+
+3. Zakkoku の設定の「AI」で「ダウンロード」を押してモデルを入れ、「入力中に自動で変換する（ライブ変換）」をオンにする
+
+### ソースから作る
+
+Xcode 26 以降が必要。
 
 1. リポジトリを取得してアプリを作る。辞書は自動でダウンロードされる
 
@@ -91,7 +112,7 @@ Apple シリコンの Mac と Xcode 26 以降が必要。動作を確かめた�
    Tools/input-source/use-zakkoku.sh
    ```
 
-4. Zakkoku の設定の「AI」で「ダウンロード」を押してモデルを入れ、「入力中に自動で変換する（ライブ変換）」をオンにする
+4. モデルとライブ変換の設定は、インストーラーの手順 3 と同じ
 
 ### Genmai から移る
 
