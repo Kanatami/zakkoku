@@ -1,7 +1,9 @@
-# Genmai ライブ変換版
+# Zakkoku
 
-macOS 用の日本語入力 [Genmai](https://github.com/subdiox/genmai-ime) 1.3.0 に、ライブ変換などを足した個人用の改良版です。
+macOS 用の日本語入力です。[Genmai](https://github.com/subdiox/genmai-ime) 1.3.0 をもとに、ライブ変換や英語の自動判別などを足しました。
 変換は Mac の中だけで行い、打った文字を外部へ送りません。
+
+名前は雑穀から取りました。アプリの名前、bundle ID、設定の場所が元の Genmai と違うので、入れても元の Genmai を上書きしません。
 
 変換エンジンは [Mozc](https://github.com/google/mozc) を Swift へ移植したものです。文全体の変換には、Neural Engine で動く
 [genmai-90M](https://huggingface.co/subdiox/genmai-90M) を使います。
@@ -43,7 +45,7 @@ macOS 用の日本語入力 [Genmai](https://github.com/subdiox/genmai-ime) 1.3.
 - `data`、`name` のようにローマ字としても読める語は、打っている間は日本語として扱います。打つのを 0.25 秒止めるか
   確定すると、英語かどうかを決めます。
 - Shift+スペースで切り替えて確定すると、その語を覚え、次からは切り替えなくても同じ読み方になります。
-  覚えた内容は `~/Library/Application Support/Genmai/mixed_input.json` に保存します。
+  覚えた内容は `~/Library/Application Support/Zakkoku/mixed_input.json` に保存します。
 - 「し」を `si` と打つか `shi` と打つかなど、かなの打ち方を確定のたびに数えます。使わない綴りは、英語とみなしやすくなります。
 - `python3`、`/usr/local` のように、英単語に付いた数字と記号は打ったまま残します。日本語に付いた句読点とかっこは
   「、」「。」「（）」になります。
@@ -68,13 +70,13 @@ macOS 用の日本語入力 [Genmai](https://github.com/subdiox/genmai-ime) 1.3.
 ## インストール
 
 Apple シリコンの Mac と Xcode 26 以降が必要です。元の Genmai は macOS 15 以降に対応しています。
-この改良版の動作は macOS 27 で確認しています。
+Zakkoku の動作は macOS 27 で確認しています。
 
 1. リポジトリを取得し、アプリを作ります。辞書は自動でダウンロードされます。
 
    ```sh
-   git clone https://github.com/Kanatami/genmai-ime.git
-   cd genmai-ime
+   git clone https://github.com/Kanatami/zakkoku.git
+   cd zakkoku
    git submodule update --init --depth 1
    Tools/make_ime_bundle.sh
    ```
@@ -82,26 +84,35 @@ Apple シリコンの Mac と Xcode 26 以降が必要です。元の Genmai は
 2. アプリを入れ替えて起動します。
 
    ```sh
-   pkill -x GenmaiIME
-   rm -rf ~/Library/Input\ Methods/Genmai.app
-   cp -R build/Genmai.app ~/Library/Input\ Methods/
-   open -g ~/Library/Input\ Methods/Genmai.app
+   pkill -x ZakkokuIME
+   rm -rf ~/Library/Input\ Methods/Zakkoku.app
+   cp -R build/Zakkoku.app ~/Library/Input\ Methods/
+   open -g ~/Library/Input\ Methods/Zakkoku.app
    ```
 
-3. 入力ソースを ABC と Genmai の「ひらがな」に切り替えます。Google 日本語入力へ戻すときは `use-google.sh` を使います。
+3. 入力ソースを ABC と Zakkoku の「ひらがな」に切り替えます。Google 日本語入力へ戻すときは `use-google.sh` を使います。
 
    ```sh
-   Tools/input-source/use-genmai.sh
+   Tools/input-source/use-zakkoku.sh
    ```
 
-4. Genmai の設定の「AI」で「ダウンロード」を押し、モデルを入れます。続けて「入力中に自動で変換する（ライブ変換）」をオンにします。
+4. Zakkoku の設定の「AI」で「ダウンロード」を押し、モデルを入れます。続けて「入力中に自動で変換する（ライブ変換）」をオンにします。
 
-> [!WARNING]
-> アップデートの知らせから元の Genmai の新しい版を入れると、この改良版は上書きされ、足した機能が使えなくなります。
+### 元の Genmai から移る
+
+元の Genmai の履歴、登録した単語、設定、モデルは `~/Library/Application Support/Genmai/` にあります。
+Zakkoku を初めて起動する前に、次のコマンドで写すと引き継げます。
+
+```sh
+pkill -x GenmaiIME
+ditto ~/Library/Application\ Support/Genmai ~/Library/Application\ Support/Zakkoku
+```
+
+写したあと、システム設定の入力ソースから元の Genmai を外します。
 
 ## 設定
 
-設定画面にない項目は `~/Library/Application Support/Genmai/ai_conversion.json` に書きます。
+設定画面にない項目は `~/Library/Application Support/Zakkoku/ai_conversion.json` に書きます。
 `live_conversion`、`mixed_input`、`typo_correction` は、入力メニューからも切り替えられます。
 
 | 項目 | 既定値 | 内容 |
@@ -111,13 +122,13 @@ Apple シリコンの Mac と Xcode 26 以降が必要です。元の Genmai は
 | `typo_correction` | `true` | 打ち間違いの修正 |
 | `mixed_input` | `false` | 英語の自動判別。`live_conversion` が `true` のときに働く |
 | `suggestions_in_conversion` | `true` | スペースで予測候補を選択 |
-| `typing_log` | `false` | Genmai で打った内容の記録 |
+| `typing_log` | `false` | Zakkoku で打った内容の記録 |
 | `typo_delay_ms` | `50` | 打鍵が止まってから打ち間違いを探し始めるまでの時間 |
 | `live_commit_wait_ms` | `600` | Return を押したときに変換結果を待つ時間の上限 |
 
 ## 履歴と単語の取り込み
 
-次の内容を Genmai に足せます。Genmai にある内容は変えず、繰り返しても重複しません。
+次の内容を Zakkoku に足せます。Zakkoku にある内容は変えず、繰り返しても重複しません。
 
 - Google 日本語入力の予測変換の履歴
 - macOS 標準の日本語入力が覚えた語句、人名、選んだ変換、2語のつながり
@@ -127,17 +138,17 @@ Apple シリコンの Mac と Xcode 26 以降が必要です。元の Genmai は
 
 ## 入力の記録
 
-記録は2種類あり、`~/Library/Application Support/Genmai/typing-log/` に日ごとに保存します。
+記録は2種類あり、`~/Library/Application Support/Zakkoku/typing-log/` に日ごとに保存します。
 
-- `ime-日付.jsonl`: Genmai で打ったキー、かなの変化、表示、候補、確定、取り消し。`typing_log` を `true` にすると始まります。
+- `ime-日付.jsonl`: Zakkoku で打ったキー、かなの変化、表示、候補、確定、取り消し。`typing_log` を `true` にすると始まります。
 - `keys-日付.jsonl`: ABC を含む、Mac 全体で打ったキー。次の手順で記録アプリを入れると始まります。
 
 ```sh
 Tools/typing-recorder/install.sh
-open ~/Applications/GenmaiTypingRecorder.app --args --request
+open ~/Applications/ZakkokuTypingRecorder.app --args --request
 ```
 
-2つ目のコマンドのあと、システム設定の「プライバシーとセキュリティ」→「入力監視」で GenmaiTypingRecorder をオンにします。
+2つ目のコマンドのあと、システム設定の「プライバシーとセキュリティ」→「入力監視」で ZakkokuTypingRecorder をオンにします。
 
 | コマンド | 動作 |
 |:---|:---|
@@ -167,14 +178,16 @@ M2 Pro で、1文字 120 ミリ秒の速さで打つ操作を再現して測り�
 
 ## 開発
 
-- `live-conversion` が改良版、`main` が元の Genmai のブランチです。
+- `live-conversion` が Zakkoku、`main` が元の Genmai のブランチです。
+- プログラムの中の名前（`GenmaiClient` などのモジュール、`genmai-cli`、`genmai.data`、環境変数 `GENMAI_*`）は、
+  元の Genmai の変更を取り込めるように、変えていません。
 - ビルド、テスト、評価の手順は [DEVELOPMENT.md](DEVELOPMENT.md) にあります。
-- iOS 用のキーボードも元のまま入っていますが、この改良版では動作を確認していません。
+- iOS 用のキーボードも入っていますが、Zakkoku では動作を確認していません。
 
 ## ライセンス
 
 元の Genmai と同じ [BSD 3-Clause License](LICENSE) です。元の Genmai は subdiox 氏、Mozc は Google の著作物です。
-この改良版は、どちらの公式な配布物でもありません。
+Zakkoku は、どちらの公式な配布物でもありません。
 
 辞書は IPAdic、[日本語用法辞書](https://github.com/hiroyuki-komatsu/japanese-usage-dictionary)、日本郵便、
 [SudachiDict](https://github.com/WorksApplications/SudachiDict) のデータを含みます。モデルは CC BY-SA 4.0 で別に配布されています。

@@ -4,7 +4,7 @@
 // executable. The Swift port memory-maps the data set file instead:
 // `$GENMAI_DATA_FILE` if set, else `genmai.data` in the resources of the running
 // app bundle (Mozc.app/Contents/Resources, installed by
-// Tools/make_ime_bundle.sh; the Genmai app (Genmai.app), which lives in that directory, finds
+// Tools/make_ime_bundle.sh; the Genmai app (Zakkoku.app), which lives in that directory, finds
 // it next to itself), else `Data/genmai.data` at the repository root (created by
 // Tools/build_oracle.sh) for development builds and tests.
 
@@ -36,8 +36,8 @@ public enum OssDataManager {
 
   /// `genmai.data` of the running app bundle, if any: Contents/Resources of the
   /// main bundle, or the directory containing the main bundle (a helper app
-  /// nested in Genmai.app/Contents/Resources), or the iOS app containing the
-  /// main bundle (the keyboard extension, Genmai.app/PlugIns/*.appex).
+  /// nested in Zakkoku.app/Contents/Resources), or the iOS app containing the
+  /// main bundle (the keyboard extension, Zakkoku.app/PlugIns/*.appex).
   public static var bundleDataPath: String? {
     let bundle = Bundle.main
     var candidates: [URL] = []

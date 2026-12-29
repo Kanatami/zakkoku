@@ -1,6 +1,6 @@
 // The About window (app screen about_dialog): the app icon, name, version and tagline, links to the website, the
 // issue tracker and the acknowledgments (credits_en.html: the licenses of Mozc and the other open source software
-// Genmai is built on, which their licenses require to be shown), and the copyright.
+// Zakkoku is built on, which their licenses require to be shown), and the copyright.
 
 #if os(macOS)
   import AppKit
@@ -8,8 +8,8 @@
   import SwiftUI
 
   public struct AboutDialogContent: Equatable, Sendable {
-    public static let websiteURL = URL(validLiteral: "https://github.com/subdiox/genmai-ime")
-    public static let issuesURL = URL(validLiteral: "https://github.com/subdiox/genmai-ime/issues")
+    public static let websiteURL = URL(validLiteral: "https://github.com/Kanatami/zakkoku")
+    public static let issuesURL = URL(validLiteral: "https://github.com/Kanatami/zakkoku/issues")
 
     public var windowTitle: String
     public var productName: String
@@ -24,11 +24,11 @@
       productName = kProductNameInEnglish
       version = String(format: tr("About", "Version %@", language: language), Version.getProductVersion())
       tagline = tr("About", "Japanese input with on-device AI conversion", language: language)
-      copyright = "Copyright © 2026 subdiox"
+      copyright = "Copyright © 2026 Kanatami. Based on Genmai, © 2026 subdiox."
       creditsURL = URL(filePath: creditsPath)
     }
 
-    /// Where credits_en.html is installed: next to the Genmai app in Genmai.app/Contents/Resources, or in the app's
+    /// Where credits_en.html is installed: next to the settings app in Zakkoku.app/Contents/Resources, or in the app's
     /// own resources.
     @MainActor
     public static func defaultCreditsPath() -> String {

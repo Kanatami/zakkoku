@@ -1,7 +1,7 @@
 // Port of mozc/src/base/system_util.{h,cc} (3.35.6354). macOS code paths only
 // (OSS "Mozc" branding).
 //
-// The user profile directory is ~/Library/Application Support/Genmai. It can be
+// The user profile directory is ~/Library/Application Support/Zakkoku. It can be
 // overridden globally (`setUserProfileDirectory`, as in C++) or for the
 // current task only (`withUserProfileDirectory`), which is what tests should
 // use because Swift Testing runs tests in parallel.
@@ -21,7 +21,7 @@ public enum SystemUtil {
 
   private static func defaultUserProfileDirectory() -> String {
     let dir = MacUtil.getApplicationSupportDirectory()
-    return FileUtil.joinPath(dir, "Genmai")
+    return FileUtil.joinPath(dir, GenmaiConst.kProductPrefix)
   }
 
   /// User profile directory (created if it doesn't exist).

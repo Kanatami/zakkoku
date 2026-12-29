@@ -1,6 +1,6 @@
-// Updates of Genmai itself (not part of Mozc).
+// Updates of Zakkoku itself (not part of Mozc).
 //
-// Releases are published on GitHub (subdiox/genmai-ime) as vX.Y.Z tags with the installer package (Genmai.pkg,
+// Releases are published on GitHub (Kanatami/zakkoku) as vX.Y.Z tags with the installer package (Zakkoku.pkg,
 // Tools/make_release.sh) attached. `GenmaiAppRelease.latest` asks the GitHub API for the releases and returns the one
 // with the highest version that has a package; `GenmaiUpdater.download` fetches the package into the caches and
 // checks its size and the SHA-256 GitHub lists. The package is then opened with Installer (by the GUI). A package
@@ -13,7 +13,7 @@ import Foundation
 import GenmaiBase
 
 public struct GenmaiAppRelease: Equatable, Sendable {
-  public static let repository = "subdiox/genmai-ime"
+  public static let repository = "Kanatami/zakkoku"
 
   public struct Package: Equatable, Sendable {
     public var name: String
@@ -202,7 +202,7 @@ public struct GenmaiUpdateSettings: Codable, Equatable, Sendable {
 
 public enum GenmaiUpdater {
   public static var cacheDirectory: URL {
-    URL.cachesDirectory.appending(path: "Genmai/update", directoryHint: .isDirectory)
+    URL.cachesDirectory.appending(path: "Zakkoku/update", directoryHint: .isDirectory)
   }
 
   /// Downloads the package of `release` into `cacheDirectory` (earlier downloads are removed) and checks its size

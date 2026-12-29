@@ -50,9 +50,9 @@ struct FakeInstall {
 
   /// The port as installed by the .pkg, a manual install in ~, and files that are not ours.
   func populate() throws {
-    try makeBundle("Library/Input Methods/Genmai.app", identifier: UninstallerLayout.kBundleIdentifier)
+    try makeBundle("Library/Input Methods/Zakkoku.app", identifier: UninstallerLayout.kBundleIdentifier)
     try makeBundle(
-      "Library/Input Methods/Genmai.app", identifier: UninstallerLayout.kBundleIdentifier, home: true)
+      "Library/Input Methods/Zakkoku.app", identifier: UninstallerLayout.kBundleIdentifier, home: true)
     // The C++ Mozc and its LaunchAgents, and the user's profile.
     try makeBundle("Library/Input Methods/Mozc.app", identifier: "org.mozc.inputmethod.Japanese")
     try makeBundle("Applications/Mozc/UninstallMozc.app", identifier: "org.mozc.inputmethod.Japanese.Uninstaller")
@@ -111,10 +111,10 @@ final class Counter {
   @Test func installedLayoutPaths() {
     let layout = UninstallerLayout(
       systemRoot: URL(fileURLWithPath: "/"), homeDirectory: URL(fileURLWithPath: "/Users/nobody"))
-    #expect(layout.inputMethodBundle.path(percentEncoded: false) == "/Library/Input Methods/Genmai.app/")
+    #expect(layout.inputMethodBundle.path(percentEncoded: false) == "/Library/Input Methods/Zakkoku.app/")
     #expect(
       layout.manualInstallCandidates.map { $0.path(percentEncoded: false) } == [
-        "/Users/nobody/Library/Input Methods/Genmai.app/"
+        "/Users/nobody/Library/Input Methods/Zakkoku.app/"
       ])
   }
 
@@ -126,7 +126,7 @@ final class Counter {
     #expect(
       paths == [
         install.layout.inputMethodBundle.path(percentEncoded: false),
-        install.url("Library/Input Methods/Genmai.app/", home: true).path(percentEncoded: false),
+        install.url("Library/Input Methods/Zakkoku.app/", home: true).path(percentEncoded: false),
       ])
     // The C++ Mozc's /Library/Input Methods/Mozc.app has another bundle id.
     #expect(!paths.contains(install.url("Library/Input Methods/Mozc.app/").path(percentEncoded: false)))
@@ -157,7 +157,7 @@ final class Counter {
     let install = try FakeInstall()
     defer { install.remove() }
     try install.makeBundle(
-      "Library/Input Methods/Genmai.app", identifier: UninstallerLayout.kBundleIdentifier, home: true)
+      "Library/Input Methods/Zakkoku.app", identifier: UninstallerLayout.kBundleIdentifier, home: true)
     let runner = FixedCommandRunner(.authorizationFailed)
     let controller = UninstallerController(
       uninstaller: Uninstaller(layout: install.layout, runner: runner), language: .english, icon: NSImage(),
@@ -167,7 +167,7 @@ final class Counter {
     await controller.uninstall()
     #expect(controller.phase == .succeeded)
     #expect(runner.commands.isEmpty)
-    #expect(!install.exists("Library/Input Methods/Genmai.app", home: true))
+    #expect(!install.exists("Library/Input Methods/Zakkoku.app", home: true))
   }
 
   @Test func deleteFilesRemovesThePortAndKeepsEverythingElse() throws {
@@ -179,8 +179,8 @@ final class Counter {
     #expect(uninstaller.deleteFiles() == .success)
     #expect(runner.commands.count == 1)
 
-    #expect(!install.exists("Library/Input Methods/Genmai.app"))
-    #expect(!install.exists("Library/Input Methods/Genmai.app", home: true))
+    #expect(!install.exists("Library/Input Methods/Zakkoku.app"))
+    #expect(!install.exists("Library/Input Methods/Zakkoku.app", home: true))
     // Not ours: the C++ Mozc, its LaunchAgents and folder, and the user profile.
     #expect(install.exists("Library/Input Methods/Mozc.app/Contents/MacOS/GenmaiIME"))
     #expect(install.exists("Applications/Mozc/UninstallMozc.app"))
@@ -196,7 +196,7 @@ final class Counter {
     let install = try FakeInstall()
     defer { install.remove() }
     try install.populate()
-    // Make /Library/Input Methods read-only: removing Genmai.app fails, so the per-user copy stays.
+    // Make /Library/Input Methods read-only: removing Zakkoku.app fails, so the per-user copy stays.
     let inputMethods = install.url("Library/Input Methods")
     try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: inputMethods.path)
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: inputMethods.path) }
@@ -206,8 +206,8 @@ final class Counter {
       Issue.record("expected a failure")
       return
     }
-    #expect(install.exists("Library/Input Methods/Genmai.app"))
-    #expect(install.exists("Library/Input Methods/Genmai.app", home: true))
+    #expect(install.exists("Library/Input Methods/Zakkoku.app"))
+    #expect(install.exists("Library/Input Methods/Zakkoku.app", home: true))
   }
 
   @Test func removeItemsDescribeEachPath() throws {
@@ -218,19 +218,19 @@ final class Counter {
     #expect(items.map(\.kind) == [.inputMethod, .userInputMethod])
     #expect(items.map(\.path) == install.layout.removePaths())
     #expect(
-      RemoveItem(kind: .inputMethod, path: "/Library/Input Methods/Genmai.app/").displayPath
-        == "/Library/Input Methods/Genmai.app")
+      RemoveItem(kind: .inputMethod, path: "/Library/Input Methods/Zakkoku.app/").displayPath
+        == "/Library/Input Methods/Zakkoku.app")
     let home = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
     #expect(
-      RemoveItem(kind: .userInputMethod, path: home + "Library/Input Methods/Genmai.app/").displayPath
-        == "~/Library/Input Methods/Genmai.app")
+      RemoveItem(kind: .userInputMethod, path: home + "Library/Input Methods/Zakkoku.app/").displayPath
+        == "~/Library/Input Methods/Zakkoku.app")
   }
 
   @Test func strings() {
     let english = UninstallerStrings(.english)
     let japanese = UninstallerStrings(.japanese)
-    #expect(english.windowTitle == "Uninstall Genmai")
-    #expect(japanese.windowTitle == "Genmaiのアンインストール")
+    #expect(english.windowTitle == "Uninstall Zakkoku")
+    #expect(japanese.windowTitle == "Zakkokuのアンインストール")
     #expect(english.uninstall == "Uninstall…")
     #expect(japanese.uninstall == "アンインストール…")
     #expect(english.logOutNow == "Log Out Now")
@@ -262,7 +262,7 @@ struct ControllerFixture {
     let terminated = self.terminated
     // Installed for all users: removing it needs the (fake) authorization.
     let install = try FakeInstall()
-    try install.makeBundle("Library/Input Methods/Genmai.app", identifier: UninstallerLayout.kBundleIdentifier)
+    try install.makeBundle("Library/Input Methods/Zakkoku.app", identifier: UninstallerLayout.kBundleIdentifier)
     var uninstaller = Uninstaller(layout: install.layout, runner: runner)
     uninstaller.logOut = {
       logOuts.count += 1
@@ -302,7 +302,7 @@ struct ControllerFixture {
       uninstaller: uninstaller, language: .japanese, icon: NSImage(), terminate: { terminated.count += 1 })
     await controller.uninstall()
     #expect(controller.phase == .succeeded)
-    #expect(!install.exists("Library/Input Methods/Genmai.app"))
+    #expect(!install.exists("Library/Input Methods/Zakkoku.app"))
     #expect(terminated.count == 0)
     if logOutNow {
       controller.logOutNow()
@@ -350,7 +350,7 @@ struct ControllerFixture {
 @Suite struct UninstallerUserDataTests {
   /// A profile like the IME writes: settings, learning, user dictionary, the AI model and a download cache.
   static func makeProfile(_ install: FakeInstall) throws {
-    let profile = "Library/Application Support/Genmai/"
+    let profile = "Library/Application Support/Zakkoku/"
     for name in [
       "config1.db", "ai_conversion.json", "update.json", ".config_dialog..lock", "user_dictionary.db", ".history.db",
       "segment.db", "boundary.db", ".encrypt_key.db", "ai_debug.log", "models/genmai-310M/genmai_coreml.json",
@@ -358,7 +358,7 @@ struct ControllerFixture {
     ] {
       try install.makeFile(profile + name, home: true)
     }
-    try install.makeFile("Library/Caches/Genmai/download/v1.0.0/model-coreml.zip", home: true)
+    try install.makeFile("Library/Caches/Zakkoku/download/v1.0.0/model-coreml.zip", home: true)
   }
 
   @Test func classifiesTheProfile() throws {
@@ -371,7 +371,7 @@ struct ControllerFixture {
     func names(_ kind: UserDataKind) -> Set<String> {
       Set(items.first { $0.kind == kind }!.paths.map { URL(filePath: $0).lastPathComponent })
     }
-    #expect(names(.aiModel) == ["models", "Genmai"])  // the profile's models folder and ~/Library/Caches/Genmai
+    #expect(names(.aiModel) == ["models", "Zakkoku"])  // the profile's models folder and ~/Library/Caches/Zakkoku
     #expect(names(.userDictionary) == ["user_dictionary.db"])
     #expect(names(.learning) == [".history.db", "segment.db", "boundary.db", ".encrypt_key.db", "ai_debug.log"])
     #expect(names(.settings) == ["config1.db", "ai_conversion.json", "update.json", ".config_dialog..lock"])
@@ -389,11 +389,11 @@ struct ControllerFixture {
     #expect(controller.selectedUserData == [.aiModel])
     await controller.uninstall()
     #expect(controller.phase == .succeeded)
-    #expect(!install.exists("Library/Application Support/Genmai/model", home: true))
-    #expect(!install.exists("Library/Caches/Genmai", home: true))
-    #expect(install.exists("Library/Application Support/Genmai/user_dictionary.db", home: true))
-    #expect(install.exists("Library/Application Support/Genmai/segment.db", home: true))
-    #expect(install.exists("Library/Application Support/Genmai/config1.db", home: true))
+    #expect(!install.exists("Library/Application Support/Zakkoku/model", home: true))
+    #expect(!install.exists("Library/Caches/Zakkoku", home: true))
+    #expect(install.exists("Library/Application Support/Zakkoku/user_dictionary.db", home: true))
+    #expect(install.exists("Library/Application Support/Zakkoku/segment.db", home: true))
+    #expect(install.exists("Library/Application Support/Zakkoku/config1.db", home: true))
   }
 
   @Test func chosenKindsAreRemoved() async throws {
@@ -406,10 +406,10 @@ struct ControllerFixture {
       icon: NSImage(), terminate: {})
     controller.selectedUserData = [.learning]
     await controller.uninstall()
-    #expect(!install.exists("Library/Application Support/Genmai/.history.db", home: true))
-    #expect(!install.exists("Library/Application Support/Genmai/ai_debug.log", home: true))
-    #expect(install.exists("Library/Application Support/Genmai/models/genmai-310M/genmai_coreml.json", home: true))
-    #expect(install.exists("Library/Application Support/Genmai/user_dictionary.db", home: true))
+    #expect(!install.exists("Library/Application Support/Zakkoku/.history.db", home: true))
+    #expect(!install.exists("Library/Application Support/Zakkoku/ai_debug.log", home: true))
+    #expect(install.exists("Library/Application Support/Zakkoku/models/genmai-310M/genmai_coreml.json", home: true))
+    #expect(install.exists("Library/Application Support/Zakkoku/user_dictionary.db", home: true))
   }
 
   @Test func everythingChosenRemovesTheFolders() throws {
@@ -417,15 +417,15 @@ struct ControllerFixture {
     defer { install.remove() }
     try Self.makeProfile(install)
     try install.layout.removeUserData(Set(UserDataKind.allCases))
-    #expect(!install.exists("Library/Application Support/Genmai", home: true))
-    #expect(!install.exists("Library/Caches/Genmai", home: true))
+    #expect(!install.exists("Library/Application Support/Zakkoku", home: true))
+    #expect(!install.exists("Library/Caches/Zakkoku", home: true))
     #expect(install.layout.userDataItems().isEmpty)
   }
 
   @Test func nothingIsRemovedWithoutAuthorization() async throws {
     let install = try FakeInstall()
     defer { install.remove() }
-    try install.makeBundle("Library/Input Methods/Genmai.app", identifier: UninstallerLayout.kBundleIdentifier)
+    try install.makeBundle("Library/Input Methods/Zakkoku.app", identifier: UninstallerLayout.kBundleIdentifier)
     try Self.makeProfile(install)
     let controller = UninstallerController(
       uninstaller: Uninstaller(layout: install.layout, runner: FixedCommandRunner(.authorizationFailed)),
@@ -433,8 +433,8 @@ struct ControllerFixture {
     controller.selectedUserData = Set(UserDataKind.allCases)
     await controller.uninstall()
     #expect(controller.phase == .failed(.authorization))
-    #expect(install.exists("Library/Application Support/Genmai/models/genmai-310M/genmai_coreml.json", home: true))
-    #expect(install.exists("Library/Application Support/Genmai/config1.db", home: true))
+    #expect(install.exists("Library/Application Support/Zakkoku/models/genmai-310M/genmai_coreml.json", home: true))
+    #expect(install.exists("Library/Application Support/Zakkoku/config1.db", home: true))
   }
 
   @Test func strings() {

@@ -23,7 +23,7 @@
 //   genmai-cli session-eval [--plain-only] [--timeout-ms N] [--settle none|chunks|idle] [--errors] [--out-dir DIR] <anco set.json>...
 //       types the readings through the IME session layer (SessionHandlerBackend) with AI conversion off and on
 //       and reports top-1 accuracy and conversion-key latency (see SessionEval.swift).
-//   --model DIR (or GENMAI_MODEL_DIR) overrides the default model directory (~/Library/Application Support/Genmai/
+//   --model DIR (or GENMAI_MODEL_DIR) overrides the default model directory (~/Library/Application Support/Zakkoku/
 //   model, a Core ML model as installed or written by Tools/coreml/genmai_coreml.py); --units ane|cpu|gpu|all picks
 //   Core ML's compute units (default ane: CPU and Neural Engine).
 
@@ -206,7 +206,7 @@ case "install":
   }
   let dst = args.first.map { URL(filePath: $0) } ?? AIConversionSettings.defaultModelDirectory(for: size)
   print(
-    "installing Genmai \(release.info.version)"
+    "installing Zakkoku \(release.info.version)"
       + " into \(dst.path)")
   let last = Mutex<String>("")
   do {

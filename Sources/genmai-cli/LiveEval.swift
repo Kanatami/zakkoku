@@ -251,11 +251,12 @@ func runLiveEval(_ arguments: [String]) async {
   }
   let backend = SessionHandlerBackend(aiHook: hook)
   guard backend.isAvailable else {
-    fail("the Genmai engine is not available: \(String(describing: backend.loadError))")
+    fail("the Zakkoku engine is not available: \(String(describing: backend.loadError))")
   }
   await hook.waitForReadingCheck()
   print(
-    "live-eval: Enter waits at most \(Int(milliseconds(commitWait ?? settings.liveCommitWait))) ms, typing errors after \(settings.sanitized.typoDelayMilliseconds) ms, model \(settings.resolvedModelDirectory.path)")
+    "live-eval: Enter waits at most \(Int(milliseconds(commitWait ?? settings.liveCommitWait))) ms, typing errors after \(settings.sanitized.typoDelayMilliseconds) ms, model \(settings.resolvedModelDirectory.path)"
+  )
 
   for path in args {
     var items = (try? loadSet(path)) ?? []

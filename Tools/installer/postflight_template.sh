@@ -2,10 +2,10 @@
 # Port of mozc/src/mac/installer/postflight_template.sh (3.35.6354).
 #
 # The C++ kills the running GenmaiConverter (launched on demand by its LaunchAgent) so that the next key press
-# starts the new server. In the Swift port the converter runs inside the input method process (GenmaiIME), so
+# starts the new server. In the Swift port the converter runs inside the input method process (ZakkokuIME), so
 # that process is killed instead; macOS relaunches the input method from the new bundle when it is next used.
 # Then the input source is registered (and enabled / selected if it is not enabled yet) for the console user,
-# like the C++ (`Mozc --register_input_source`; here GenmaiIME, see Sources/GenmaiIME/main.swift).
+# like the C++ (`Mozc --register_input_source`; here ZakkokuIME, see Sources/GenmaiIME/main.swift).
 #
 # Not in Mozc: the package installs either for all users (/Library/Input Methods, run as root) or only for the
 # installing user (~/Library/Input Methods, the "Install for me only" destination of Installer, run as that user
@@ -37,9 +37,9 @@ if [ -z "$DESTINATION" ] && [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root
     /bin/rm -rf "$USER_HOME/Library/Input Methods/@@@GENMAI_APP_NAME@@@"
   fi
 fi
-as_user /usr/bin/killall GenmaiIME > /dev/null 2>&1 || true
+as_user /usr/bin/killall ZakkokuIME > /dev/null 2>&1 || true
 
-IME="$APP/Contents/MacOS/GenmaiIME"
+IME="$APP/Contents/MacOS/ZakkokuIME"
 as_user "$IME" --register_input_source
 # Allow Launch Services to publish the bundle. Retry only the verification
 # first, so a delayed registration does not cause repeated permission prompts.
@@ -49,12 +49,12 @@ if ! as_user "$IME" --verify_input_sources; then
     as_user "$IME" --register_input_source
     /bin/sleep 1
     if ! as_user "$IME" --verify_input_sources; then
-      echo "Genmai: input sources incomplete. Check System Settings > Keyboard > Input Sources." >&2
+      echo "Zakkoku: input sources incomplete. Check System Settings > Keyboard > Input Sources." >&2
     fi
   fi
 fi
 
 if [ "$COMMAND_LINE_INSTALL" != "1" ]; then
-  as_user /usr/bin/open -n "$APP/Contents/Resources/Genmai.app" --args --mode=welcome || true
+  as_user /usr/bin/open -n "$APP/Contents/Resources/Zakkoku.app" --args --mode=welcome || true
 fi
 exit 0

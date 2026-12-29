@@ -25,7 +25,7 @@ import GenmaiProtocol
 func registerInputSource() {
   let bundle = Bundle.main
   let status = TISRegisterInputSource(bundle.bundleURL as CFURL)
-  if status != noErr { print("Genmai registration returned \(status)") }
+  if status != noErr { print("Zakkoku registration returned \(status)") }
 
   guard let bundleID = bundle.bundleIdentifier else {
     return
@@ -52,7 +52,7 @@ func registerInputSource() {
     }
     let result = TISEnableInputSource(inputSource)
     guard result == noErr else {
-      print("Genmai parent enable failed: \(result)")
+      print("Zakkoku parent enable failed: \(result)")
       return
     }
     InputModeSetup.configure(installing: true)
@@ -62,8 +62,8 @@ func registerInputSource() {
 }
 
 let kUsage = """
-  Usage: GenmaiIME [--register_input_source | --verify_input_sources | --self_test | --help]
-    (no option)              run the input method (started by the system from Genmai.app)
+  Usage: ZakkokuIME [--register_input_source | --verify_input_sources | --self_test | --help]
+    (no option)              run the input method (started by the system from Zakkoku.app)
     --register_input_source  register and enable the input source of this bundle, then exit
     --verify_input_sources   check enabled modes for this bundle, then exit
     --self_test              load the conversion engine, convert sample inputs, print timings, then exit
@@ -183,7 +183,7 @@ func runSelfTest() async -> Int32 {
     return 1
   }
   print("engine load: \(ms(backend.engineLoadTime)) (data version \(backend.dataVersion))")
-  var failures = await runSamples(backend, label: "Genmai (AI conversion off)", expect: true)
+  var failures = await runSamples(backend, label: "Zakkoku (AI conversion off)", expect: true)
 
   // AI conversion.
   let modelStatus = AIModelStatus.check(modelDirectory)
@@ -264,11 +264,12 @@ func runInputMethod() -> Int32 {
   // The settings app and existing installations use the real home directory.
   // App Sandbox redirects Foundation's application support URL to the container.
   guard let home = getpwuid(getuid())?.pointee.pw_dir else { return 1 }
-  let profile = URL(fileURLWithPath: String(cString: home)).appendingPathComponent("Library/Application Support/Genmai")
+  let profile = URL(fileURLWithPath: String(cString: home)).appendingPathComponent(
+    "Library/Application Support/Zakkoku")
   do {
     try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
   } catch {
-    NSLog("Genmai: cannot access the shared profile: %@", error.localizedDescription)
+    NSLog("Zakkoku: cannot access the shared profile: %@", error.localizedDescription)
     return 1
   }
   SystemUtil.setUserProfileDirectory(profile.path)
@@ -287,7 +288,7 @@ func runInputMethod() -> Int32 {
   guard let connectionName = bundle.infoDictionary?["InputMethodConnectionName"] as? String,
     let server = IMKServer(name: connectionName, bundleIdentifier: bundle.bundleIdentifier)
   else {
-    NSLog("Genmai failed to initialize: run GenmaiIME from the Genmai.app bundle (Tools/make_ime_bundle.sh).")
+    NSLog("Zakkoku failed to initialize: run ZakkokuIME from the Zakkoku.app bundle (Tools/make_ime_bundle.sh).")
     return -1
   }
 

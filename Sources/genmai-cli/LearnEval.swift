@@ -123,7 +123,7 @@ func runLearnEval(_ arguments: [String]) async {
   }
   let backend = SessionHandlerBackend(aiHook: hook)
   guard backend.isAvailable else {
-    fail("the Genmai engine is not available: \(String(describing: backend.loadError))")
+    fail("the Zakkoku engine is not available: \(String(describing: backend.loadError))")
   }
   await hook.waitForReadingCheck()
   print(

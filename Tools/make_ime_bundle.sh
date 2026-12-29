@@ -1,26 +1,26 @@
 #!/bin/zsh
-# Builds the macOS input method bundle build/Genmai.app from the SwiftPM products GenmaiIME and GenmaiApp.
+# Builds the macOS input method bundle build/Zakkoku.app from the SwiftPM products GenmaiIME and GenmaiApp.
 #
 # Layout (mirrors the C++ Mozc.app built by mac/BUILD.bazel, minus the separate server/renderer processes,
 # which run in-process in the Swift port):
-#   Genmai.app/Contents/Info.plist                 <- mac/Info.plist with the ${...} variables substituted
-#   Genmai.app/Contents/MacOS/GenmaiIME              <- IMKServer + GenmaiImkInputController + candidate window
+#   Zakkoku.app/Contents/Info.plist                 <- mac/Info.plist with the ${...} variables substituted
+#   Zakkoku.app/Contents/MacOS/GenmaiIME              <- IMKServer + GenmaiImkInputController + candidate window
 #                                                   (+ AI conversion hook, Core ML). The genmai model is not
 #                                                   bundled: the settings (tab "AI") download it to
-#                                                   ~/Library/Application Support/Genmai/model.
-#   Genmai.app/Contents/Resources/*.tiff, *.icns   <- data/images/mac (input mode icons, product icon, logo)
-#   Genmai.app/Contents/Resources/{English,Japanese}.lproj/InfoPlist.strings
-#   Genmai.app/Contents/Resources/credits_en.html  <- data/installer/credits_en.html (+ Tools/assets/
+#                                                   ~/Library/Application Support/Zakkoku/model.
+#   Zakkoku.app/Contents/Resources/*.tiff, *.icns   <- data/images/mac (input mode icons, product icon, logo)
+#   Zakkoku.app/Contents/Resources/{English,Japanese}.lproj/InfoPlist.strings
+#   Zakkoku.app/Contents/Resources/credits_en.html  <- data/installer/credits_en.html (+ Tools/assets/
 #                                                   credits_extended.html for the optimized / extended sets)
-#   Genmai.app/Contents/Resources/genmai.data        <- Data/genmai_optimized.data (the optimized data set,
+#   Zakkoku.app/Contents/Resources/genmai.data        <- Data/genmai_optimized.data (the optimized data set,
 #                                                   downloaded by Tools/fetch_dictionary.sh from Hugging Face);
 #                                                   OssDataManager finds it via Bundle.main (the Genmai app finds
 #                                                   it next to itself)
-#   Genmai.app/Contents/Resources/english_words.tsv <- Data/mixed/english_words.tsv (the English words of `mixed_input`)
-#   Genmai.app/Contents/Resources/Genmai.app       <- GenmaiApp (config dialog, dictionary tool, word register,
+#   Zakkoku.app/Contents/Resources/english_words.tsv <- Data/mixed/english_words.tsv (the English words of `mixed_input`)
+#   Zakkoku.app/Contents/Resources/Zakkoku.app       <- GenmaiApp (config dialog, dictionary tool, word register,
 #                                                   about, error, update), named after the product so that the
 #                                                   Dock, the app switcher and Activity Monitor show "Genmai"
-#   Genmai.app/Contents/Resources/UninstallGenmai.app <- Tools/make_uninstaller_bundle.sh, opened from the
+#   Zakkoku.app/Contents/Resources/UninstallZakkoku.app <- Tools/make_uninstaller_bundle.sh, opened from the
 #                                                   settings (General › Uninstall Genmai…); nothing is put in
 #                                                   /Applications
 # All bundles are ad-hoc code signed, or with CODESIGN_IDENTITY (a "Developer ID Application" identity, with the
@@ -39,9 +39,9 @@
 # registered or installed).
 #
 # Installing (manual; this script never installs anything):
-#   cp -R build/Genmai.app ~/Library/Input\ Methods/
-#   then log out and in (or run `~/Library/Input\ Methods/Genmai.app/Contents/MacOS/GenmaiIME --register_input_source`)
-#   and add "Genmai" in System Settings > Keyboard > Input Sources.
+#   cp -R build/Zakkoku.app ~/Library/Input\ Methods/
+#   then log out and in (or run `~/Library/Input\ Methods/Zakkoku.app/Contents/MacOS/GenmaiIME --register_input_source`)
+#   and add "Zakkoku" in System Settings > Keyboard > Input Sources.
 set -euo pipefail
 
 ROOT=${0:A:h:h}
@@ -53,18 +53,19 @@ for arg in "$@"; do
   esac
 done
 BUILD_PATH=${BUILD_PATH:-$ROOT/.build-bundle}
-OUT=$ROOT/build/Genmai.app
+OUT=$ROOT/build/Zakkoku.app
 
 # Bundle identity. Different from the C++ OSS build (org.mozc.inputmethod.Japanese) so both can coexist.
 # Input method bundle identifiers must contain ".inputmethod.".
-BUNDLE_ID=io.github.subdiox.genmai.inputmethod.Japanese
-PRODUCT_NAME=Genmai
-DISPLAY_NAME_EN="Genmai"
-DISPLAY_NAME_JA="Genmai"
-INPUT_MODE_ANNOTATION="Genmai"
+BUNDLE_ID=io.github.kanatami.zakkoku.inputmethod.Japanese
+PRODUCT_NAME=Zakkoku
+EXECUTABLE_NAME=ZakkokuIME
+DISPLAY_NAME_EN="Zakkoku"
+DISPLAY_NAME_JA="Zakkoku"
+INPUT_MODE_ANNOTATION="Zakkoku"
 VERSION=$(sed -n 's/.*kProductVersion = "\(.*\)"/\1/p' "$ROOT/Sources/GenmaiBase/VersionDef.swift")
 SHORT_VERSION=$VERSION
-COPYRIGHT="Copyright © 2026 subdiox"
+COPYRIGHT="Copyright © 2026 Kanatami, subdiox"
 
 if [[ -z ${DATA_SET:-} ]]; then
   DATA_SET=$ROOT/Data/genmai_optimized.data
@@ -108,17 +109,17 @@ substitute() {
       "$1"
 }
 
-# --- Genmai.app (the input method) ---
-substitute "$UPSTREAM_SRC/mac/Info.plist" GenmaiIME "$BUNDLE_ID" \
+# --- Zakkoku.app (the input method) ---
+substitute "$UPSTREAM_SRC/mac/Info.plist" $EXECUTABLE_NAME "$BUNDLE_ID" \
   | sed -e "s|MozcImkInputController|GenmaiImkInputController|g" >| "$OUT/Contents/Info.plist"
 # The display name shown in the input menu.
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $DISPLAY_NAME_EN" "$OUT/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $DISPLAY_NAME_EN" "$OUT/Contents/Info.plist"
 # The icon: Assets.car (Icon Composer, macOS 26+: the system draws the shape and the glass) with the .icns as the
 # fallback for macOS 15 (Tools/make_icon.swift makes both).
-/usr/libexec/PlistBuddy -c "Add :CFBundleIconName string genmai" "$OUT/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIconName string zakkoku" "$OUT/Contents/Info.plist"
 plutil -lint "$OUT/Contents/Info.plist" >/dev/null
-cp "$BIN_DIR/GenmaiIME" "$OUT/Contents/MacOS/GenmaiIME"
+cp "$BIN_DIR/GenmaiIME" "$OUT/Contents/MacOS/$EXECUTABLE_NAME"
 cp "$DATA_SET" "$OUT/Contents/Resources/genmai.data"
 # Not in Mozc: the English words of `mixed_input` (MixedInput.defaultWordsPath); sources in Data/mixed/NOTICE.md.
 cp "$ROOT/Data/mixed/english_words.tsv" "$OUT/Contents/Resources/english_words.tsv"
@@ -127,8 +128,8 @@ cp "$ROOT/Data/mixed/NOTICE.md" "$OUT/Contents/Resources/english_words_NOTICE.md
 for image in "$UPSTREAM_SRC"/data/images/mac/*.tiff; do
   cp "$image" "$OUT/Contents/Resources/"
 done
-cp "$ROOT/Tools/assets/genmai.icns" "$OUT/Contents/Resources/product_icon.icns"
-cp "$ROOT/Tools/assets/genmai.car" "$OUT/Contents/Resources/Assets.car"
+cp "$ROOT/Tools/assets/zakkoku.icns" "$OUT/Contents/Resources/product_icon.icns"
+cp "$ROOT/Tools/assets/zakkoku.car" "$OUT/Contents/Resources/Assets.car"
 cp "$ROOT/Tools/assets/product_logo.png" "$OUT/Contents/Resources/product_logo.png"
 if [[ -f $UPSTREAM_SRC/data/installer/credits_en.html ]]; then
   if [[ ${DATA_SET:t} == genmai.data ]]; then
@@ -148,18 +149,18 @@ for lproj in English Japanese; do
   else
     cp "$UPSTREAM_SRC/mac/$lproj.lproj/InfoPlist.strings" "$OUT/strings.tmp"
   fi
-  substitute "$OUT/strings.tmp" GenmaiIME "$BUNDLE_ID" >| "$OUT/Contents/Resources/$lproj.lproj/InfoPlist.strings"
+  substitute "$OUT/strings.tmp" $EXECUTABLE_NAME "$BUNDLE_ID" >| "$OUT/Contents/Resources/$lproj.lproj/InfoPlist.strings"
   rm "$OUT/strings.tmp"
   plutil -lint "$OUT/Contents/Resources/$lproj.lproj/InfoPlist.strings" >/dev/null
 done
 
-# --- Genmai.app in Contents/Resources (GenmaiApp, the dialogs) ---
+# --- Zakkoku.app in Contents/Resources (GenmaiApp, the dialogs) ---
 TOOL=$OUT/Contents/Resources/$PRODUCT_NAME.app
 mkdir -p "$TOOL/Contents/MacOS" "$TOOL/Contents/Resources"
 cp "$BIN_DIR/GenmaiApp" "$TOOL/Contents/MacOS/$PRODUCT_NAME"
-# The settings icon: 玄 with a gear badge.
-cp "$ROOT/Tools/assets/genmai-settings.icns" "$TOOL/Contents/Resources/product_icon.icns"
-cp "$ROOT/Tools/assets/genmai-settings.car" "$TOOL/Contents/Resources/Assets.car"
+# The settings icon: 雑 with a gear badge.
+cp "$ROOT/Tools/assets/zakkoku-settings.icns" "$TOOL/Contents/Resources/product_icon.icns"
+cp "$ROOT/Tools/assets/zakkoku-settings.car" "$TOOL/Contents/Resources/Assets.car"
 cp "$ROOT/Tools/assets/product_logo.png" "$TOOL/Contents/Resources/product_logo.png"
 cat >| "$TOOL/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -178,7 +179,7 @@ cat >| "$TOOL/Contents/Info.plist" <<PLIST
 	<key>CFBundleIconFile</key>
 	<string>product_icon.icns</string>
 	<key>CFBundleIconName</key>
-	<string>genmai-settings</string>
+	<string>zakkoku-settings</string>
 	<key>CFBundleIdentifier</key>
 	<string>$BUNDLE_ID.Tool</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -204,9 +205,9 @@ cat >| "$TOOL/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$TOOL/Contents/Info.plist" >/dev/null
 
-echo "==> UninstallGenmai.app (Tools/make_uninstaller_bundle.sh)"
+echo "==> UninstallZakkoku.app (Tools/make_uninstaller_bundle.sh)"
 BUILD_PATH=$BUILD_PATH CODESIGN_IDENTITY=${CODESIGN_IDENTITY:--} "$ROOT/Tools/make_uninstaller_bundle.sh" ${${CONFIGURATION:#release}:+--debug}
-ditto "$ROOT/build/UninstallGenmai.app" "$OUT/Contents/Resources/UninstallGenmai.app"
+ditto "$ROOT/build/UninstallZakkoku.app" "$OUT/Contents/Resources/UninstallZakkoku.app"
 
 # Inside out: the uninstaller was signed by its script, then the dialogs app, then the input method.
 CODESIGN_IDENTITY=${CODESIGN_IDENTITY:--}
@@ -222,8 +223,8 @@ codesign --force $CODESIGN_FLAGS --entitlements "$ROOT/Tools/GenmaiIME.entitleme
 codesign --verify --strict --deep "$OUT"
 
 echo "==> self test (bundled data set)"
-"$OUT/Contents/MacOS/GenmaiIME" --verify_network_sandbox
-GENMAI_DATA_FILE= "$OUT/Contents/MacOS/GenmaiIME" --self_test
+"$OUT/Contents/MacOS/$EXECUTABLE_NAME" --verify_network_sandbox
+GENMAI_DATA_FILE= "$OUT/Contents/MacOS/$EXECUTABLE_NAME" --self_test
 
 echo "==> done: $OUT"
 echo "Install manually: cp -R \"$OUT\" ~/Library/Input\\ Methods/ && log out and in."

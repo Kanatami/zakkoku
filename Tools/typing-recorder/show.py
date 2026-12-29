@@ -8,7 +8,7 @@ import argparse, datetime, json, pathlib, re
 p = argparse.ArgumentParser()
 p.add_argument("--day", default=datetime.date.today().isoformat())
 p.add_argument("--fixes", action="store_true")
-p.add_argument("--dir", default="~/Library/Application Support/Genmai/typing-log")
+p.add_argument("--dir", default="~/Library/Application Support/Zakkoku/typing-log")
 a = p.parse_args()
 folder = pathlib.Path(a.dir).expanduser()
 events = []

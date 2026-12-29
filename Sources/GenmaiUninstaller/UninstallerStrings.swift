@@ -25,18 +25,18 @@ struct UninstallerStrings: Sendable, Equatable {
     language == .japanese ? japanese : english
   }
 
-  var windowTitle: String { pick("Uninstall Genmai", "Genmaiのアンインストール") }
+  var windowTitle: String { pick("Uninstall Zakkoku", "Zakkokuのアンインストール") }
 
   // Confirmation
 
-  var confirmTitle: String { pick("Uninstall Genmai?", "Genmaiをアンインストールしますか？") }
+  var confirmTitle: String { pick("Uninstall Zakkoku?", "Zakkokuをアンインストールしますか？") }
   /// `needsAuthorization`: Genmai is installed for all users (administrator rights, Touch ID or password).
   func confirmMessage(needsAuthorization: Bool) -> String {
     needsAuthorization
       ? pick(
-        "Genmai will be removed from this Mac. You’ll be asked to authenticate as an administrator.",
-        "このMacからGenmaiを削除します。管理者として認証を求められます。")
-      : pick("Genmai will be removed for your user account.", "このユーザーのGenmaiを削除します。")
+        "Zakkoku will be removed from this Mac. You’ll be asked to authenticate as an administrator.",
+        "このMacからZakkokuを削除します。管理者として認証を求められます。")
+      : pick("Zakkoku will be removed for your user account.", "このユーザーのZakkokuを削除します。")
   }
   var alsoRemove: String { pick("Also remove", "次のデータも削除する") }
   var keptNote: String {
@@ -57,7 +57,7 @@ struct UninstallerStrings: Sendable, Equatable {
     case .aiModel: pick("The downloaded language model", "ダウンロードした言語モデル")
     case .userDictionary: pick("Words you registered", "登録した単語")
     case .learning: pick("What conversion learned from your typing", "入力から学習した変換の結果と履歴")
-    case .settings: pick("Genmai’s preferences", "Genmaiの各種設定")
+    case .settings: pick("Zakkoku’s preferences", "Zakkokuの各種設定")
     }
   }
   var cancel: String { pick("Cancel", "キャンセル") }
@@ -65,29 +65,29 @@ struct UninstallerStrings: Sendable, Equatable {
 
   func itemName(_ kind: RemoveItem.Kind) -> String {
     switch kind {
-    case .inputMethod: pick("Genmai input method (for all users)", "Genmai入力メソッド（すべてのユーザー用）")
-    case .userInputMethod: pick("Genmai input method (for this user)", "Genmai入力メソッド（このユーザー用）")
+    case .inputMethod: pick("Zakkoku input method (for all users)", "Zakkoku入力メソッド（すべてのユーザー用）")
+    case .userInputMethod: pick("Zakkoku input method (for this user)", "Zakkoku入力メソッド（このユーザー用）")
     }
   }
 
   // Removing
 
-  var removing: String { pick("Removing Genmai…", "Genmaiを削除しています…") }
+  var removing: String { pick("Removing Zakkoku…", "Zakkokuを削除しています…") }
 
   // Success
 
-  var succeededTitle: String { pick("Genmai Has Been Removed", "Genmaiを削除しました") }
+  var succeededTitle: String { pick("Zakkoku Has Been Removed", "Zakkokuを削除しました") }
   var succeededMessage: String {
     pick(
-      "Log out to finish. Until then, apps that are already open may keep using Genmai.",
-      "ログアウトすると削除が完了します。それまでは、開いているアプリでGenmaiが使われ続けることがあります。")
+      "Log out to finish. Until then, apps that are already open may keep using Zakkoku.",
+      "ログアウトすると削除が完了します。それまでは、開いているアプリでZakkokuが使われ続けることがあります。")
   }
   var later: String { pick("Later", "後で") }
   var logOutNow: String { pick("Log Out Now", "今すぐログアウト") }
 
   // Failure
 
-  var failedTitle: String { pick("Genmai Wasn’t Removed", "Genmaiを削除できませんでした") }
+  var failedTitle: String { pick("Zakkoku Wasn’t Removed", "Zakkokuを削除できませんでした") }
   var authorizationFailedMessage: String {
     pick(
       "The administrator password wasn’t entered or wasn’t accepted, so nothing was removed.",

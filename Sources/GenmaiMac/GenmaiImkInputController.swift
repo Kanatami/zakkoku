@@ -107,13 +107,13 @@ public final class GenmaiIMEEnvironment {
   public func start() {
     if let server = backend as? SessionHandlerBackend {
       if let aiHook = server.aiHook {
-        NSLog("Genmai: AI conversion %@", aiHook.isEnabled ? "enabled" : "disabled")
+        NSLog("Zakkoku: AI conversion %@", aiHook.isEnabled ? "enabled" : "disabled")
       }
       if server.isAvailable {
-        NSLog("Genmai: conversion engine loaded in %@ (data %@)", "\(server.engineLoadTime)", server.dataVersion)
+        NSLog("Zakkoku: conversion engine loaded in %@ (data %@)", "\(server.engineLoadTime)", server.dataVersion)
         server.startWatchDog()
       } else {
-        NSLog("Genmai: conversion engine is not available: %@", "\(server.loadError.map { "\($0)" } ?? "unknown")")
+        NSLog("Zakkoku: conversion engine is not available: %@", "\(server.loadError.map { "\($0)" } ?? "unknown")")
       }
     }
     startObservingToolNotifications()
@@ -444,7 +444,7 @@ private struct MainThreadValue<T>: @unchecked Sendable {
   let value: T
 }
 
-let kProductNameInMenu = "Genmai"
+let kProductNameInMenu = "Zakkoku"
 
 /// The menu titles of mac/English.lproj/Config.xib and mac/Japanese.lproj/Config.xib, and (not in Mozc) of the
 /// switches of the AI conversion.
@@ -467,7 +467,7 @@ enum MenuString: CaseIterable {
     case .preferences: "Preferences..."
     case .addWord: "Add a word"
     case .dictionaryTool: "Dictionary Tool..."
-    case .about: "About Genmai"
+    case .about: "About Zakkoku"
     }
   }
 
@@ -480,7 +480,7 @@ enum MenuString: CaseIterable {
     case .preferences: "環境設定..."
     case .addWord: "単語登録..."
     case .dictionaryTool: "辞書ツール..."
-    case .about: "Genmaiについて"
+    case .about: "Zakkokuについて"
     }
   }
 

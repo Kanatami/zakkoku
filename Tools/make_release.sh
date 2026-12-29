@@ -1,17 +1,17 @@
 #!/bin/zsh
 # Builds the installer package of the current version locally, or (with --publish) publishes the GitHub release that
-# the release workflow (.github/workflows/release.yml) then builds, signs, notarizes and attaches Genmai.pkg to.
+# the release workflow (.github/workflows/release.yml) then builds, signs, notarizes and attaches Zakkoku.pkg to.
 #
 # The version is kProductVersion (Sources/GenmaiBase/VersionDef.swift); the release is tag vX.Y.Z with the asset
-# Genmai.pkg (no version in the name, so that .../releases/latest/download/Genmai.pkg is the newest one). The IME and
+# Zakkoku.pkg (no version in the name, so that .../releases/latest/download/Zakkoku.pkg is the newest one). The IME and
 # the settings find releases through the GitHub API (GenmaiAppRelease.latest: the highest vX.Y.Z release that is not
 # a draft or pre-release and has a .pkg asset) and verify the downloaded package against the size and SHA-256 digest
 # GitHub lists. Publishing a release is therefore all an update needs; bump kProductVersion first. Creating the
 # release on github.com (tag vX.Y.Z on main) works the same way.
 #
 # Usage: Tools/make_release.sh [--skip-build] [--release] | --publish [--notes <file>]
-#   (no option)     build build/Genmai.pkg locally (Tools/make_installer_pkg.sh; ad-hoc signed bundles, unsigned pkg)
-#   --skip-build    reuse build/Genmai.app
+#   (no option)     build build/Zakkoku.pkg locally (Tools/make_installer_pkg.sh; ad-hoc signed bundles, unsigned pkg)
+#   --skip-build    reuse build/Zakkoku.app
 #   --release       sign with the Developer ID identities and notarize locally (Tools/make_installer_pkg.sh
 #                   --release; needs both identities in the keychain and the notarytool profile "notary")
 #   --publish       tag HEAD as vX.Y.Z, push the tag and create the GitHub release (gh); requires a clean tree that
@@ -36,8 +36,8 @@ done
 
 VERSION=$(sed -n 's/.*kProductVersion = "\(.*\)"/\1/p' "$ROOT/Sources/GenmaiBase/VersionDef.swift")
 TAG=v$VERSION
-ASSET=$ROOT/build/Genmai.pkg
-REPOSITORY=subdiox/genmai-ime  # GenmaiAppRelease.repository
+ASSET=$ROOT/build/Zakkoku.pkg
+REPOSITORY=Kanatami/zakkoku  # GenmaiAppRelease.repository
 
 if (( ! PUBLISH )); then
   "$ROOT/Tools/make_installer_pkg.sh" $PKG_ARGS
@@ -62,15 +62,15 @@ fi
 
 echo "==> tag $TAG"
 if ! git -C "$ROOT" rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-  git -C "$ROOT" tag -a "$TAG" -m "Genmai $VERSION"
+  git -C "$ROOT" tag -a "$TAG" -m "Zakkoku $VERSION"
 fi
 git -C "$ROOT" push origin "$TAG"
 
 echo "==> GitHub release $TAG"
 if [[ -n $NOTES ]]; then
-  gh release create "$TAG" -R $REPOSITORY --title "Genmai $VERSION" --notes-file "$NOTES" --verify-tag
+  gh release create "$TAG" -R $REPOSITORY --title "Zakkoku $VERSION" --notes-file "$NOTES" --verify-tag
 else
-  gh release create "$TAG" -R $REPOSITORY --title "Genmai $VERSION" --generate-notes --verify-tag
+  gh release create "$TAG" -R $REPOSITORY --title "Zakkoku $VERSION" --generate-notes --verify-tag
 fi
-echo "The release workflow now builds, signs, notarizes and attaches Genmai.pkg:"
+echo "The release workflow now builds, signs, notarizes and attaches Zakkoku.pkg:"
 echo "  gh run watch -R $REPOSITORY \$(gh run list -R $REPOSITORY -w release.yml -L 1 --json databaseId -q '.[0].databaseId')"

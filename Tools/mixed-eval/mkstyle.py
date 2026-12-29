@@ -6,7 +6,7 @@ for l in open(table,encoding="utf-8"):
     f=l.rstrip("\n").split("\t")
     if len(f)>=2 and f[0] and f[1] and re.fullmatch("[ぁ-ゖー]+",f[1]): ent[f[0]]=(f[1],len(f[2]) if len(f)>2 else 0)
 mx=max(map(len,ent))
-log=os.path.expanduser("~/Library/Application Support/Genmai/typing-log")
+log=os.path.expanduser("~/Library/Application Support/Zakkoku/typing-log")
 runs=[];cur="";days=[]
 for p in sorted(glob.glob(log+"/keys-*.jsonl")):
     day=os.path.basename(p)[5:15]; mark=len(runs)

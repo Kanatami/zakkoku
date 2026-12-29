@@ -510,10 +510,10 @@
     }
   }
 
-  /// Opens the uninstaller, which lives next to the Genmai app in Genmai.app/Contents/Resources.
+  /// Opens the uninstaller, which lives next to the Genmai app in Zakkoku.app/Contents/Resources.
   @MainActor
   enum UninstallerLauncher {
-    static let appName = "UninstallGenmai.app"
+    static let appName = "UninstallZakkoku.app"
 
     /// nil when the app does not run from the input method bundle (development builds).
     static var url: URL? {
@@ -525,7 +525,7 @@
       guard let url else { return }
       NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
         if let error {
-          NSLog("Genmai: cannot open the uninstaller: %@", error.localizedDescription)
+          NSLog("Zakkoku: cannot open the uninstaller: %@", error.localizedDescription)
         }
       }
     }

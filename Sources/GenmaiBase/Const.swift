@@ -10,9 +10,9 @@
 // (GenmaiGUI.kProductNameInEnglish, GenmaiClient.kWordRegisterEnvironmentName).
 public enum GenmaiConst {
   /// kProductPrefix
-  public static let kProductPrefix = "Genmai"
+  public static let kProductPrefix = "Zakkoku"
   /// kProductNameInEnglish
-  public static let kProductNameInEnglish = "Genmai"
+  public static let kProductNameInEnglish = "Zakkoku"
   /// kVersionRewriterVersionPrefix = kProductPrefix "-"
   public static let kVersionRewriterVersionPrefix = kProductPrefix + "-"
 
@@ -21,11 +21,11 @@ public enum GenmaiConst {
   public static let kGenmaiServerName = kProductPrefix + "Converter.app"
   /// kGenmaiRenderer = kProductPrefix "Renderer.app"
   public static let kGenmaiRenderer = kProductPrefix + "Renderer.app"
-  /// The Genmai app (the dialogs) in Genmai.app/Contents/Resources. The C++ kMozcTool is kProductPrefix "Tool.app";
-  /// the port names it after the product, so that the Dock, the app switcher and Activity Monitor show "Genmai".
+  /// The Genmai app (the dialogs) in Zakkoku.app/Contents/Resources. The C++ kMozcTool is kProductPrefix "Tool.app";
+  /// the port names it after the product, so that the Dock, the app switcher and Activity Monitor show "Zakkoku".
   public static let kGenmaiApp = kProductPrefix + ".app"
   /// kEventPathPrefix
-  public static let kEventPathPrefix = "Genmai.event."
+  public static let kEventPathPrefix = "Zakkoku.event."
 
   /// Environment variable names of the default entries of the word register
   /// dialog.

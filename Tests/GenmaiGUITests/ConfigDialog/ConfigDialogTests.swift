@@ -245,9 +245,9 @@ private func makeNonDefaultConfig() -> Genmai_Config_Config {
 
   @Test func japaneseLabels() {
     #expect(tr("ConfigDialog", "General", language: .japanese) == "一般")
-    #expect(tr("Settings", "[ProductName] Settings", language: .japanese) == "Genmai 設定")
+    #expect(tr("Settings", "[ProductName] Settings", language: .japanese) == "Zakkoku 設定")
     #expect(tr("Settings", "1–9", language: .japanese) == "1〜9")
-    #expect(ConfigDialogModel(client: ConfigDialogMockClient()).windowTitle.hasPrefix("Genmai"))
+    #expect(ConfigDialogModel(client: ConfigDialogMockClient()).windowTitle.hasPrefix("Zakkoku"))
     #expect(tr("genmai::gui::ConfigDialog", "Romaji", language: .english) == "Romaji")
   }
 }

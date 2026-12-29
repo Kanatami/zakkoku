@@ -6,11 +6,11 @@
   <true/>
   <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
   <array>
-    <string>/Library/Application Support/Genmai/</string>
+    <string>/Library/Application Support/Zakkoku/</string>
   </array>
   <key>com.apple.security.temporary-exception.mach-register.global-name</key>
   <array>
-    <string>Genmai_1_Connection</string>
+    <string>Zakkoku_1_Connection</string>
   </array>
 </dict>
 </plist>

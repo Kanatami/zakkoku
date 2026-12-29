@@ -44,7 +44,7 @@ public final class GenmaiUpdateChecker: NSObject, UNUserNotificationCenterDelega
     do {
       try await launcher.checkForUpdates()
     } catch {
-      NSLog("Genmai: cannot launch update check: %@", error.localizedDescription)
+      NSLog("Zakkoku: cannot launch update check: %@", error.localizedDescription)
       return
     }
     let result = GenmaiUpdateSettings.load()
@@ -59,18 +59,18 @@ public final class GenmaiUpdateChecker: NSObject, UNUserNotificationCenterDelega
   private func notify(_ version: String) async {
     let center = UNUserNotificationCenter.current()
     guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else {
-      NSLog("Genmai: notifications are not allowed; update %@ is available", version)
+      NSLog("Zakkoku: notifications are not allowed; update %@ is available", version)
       return
     }
     let content = UNMutableNotificationContent()
     let japanese = Locale.preferredLanguages.first?.hasPrefix("ja") ?? false
-    content.title = japanese ? "Genmai \(version) が利用可能です" : "Genmai \(version) is available"
+    content.title = japanese ? "Zakkoku \(version) が利用可能です" : "Zakkoku \(version) is available"
     content.body = japanese ? "クリックしてアップデートします。" : "Click to update."
     do {
       try await center.add(
         UNNotificationRequest(identifier: "update-\(version)", content: content, trigger: nil))
     } catch {
-      NSLog("Genmai: cannot post the update notification: %@", "\(error)")
+      NSLog("Zakkoku: cannot post the update notification: %@", "\(error)")
     }
   }
 

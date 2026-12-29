@@ -6,13 +6,13 @@ import GenmaiBase
 
 public enum SharedContainer {
   /// The app group of the Genmai app and the keyboard extension (both entitlements files).
-  public static let appGroupIdentifier = "group.io.github.subdiox.genmai"
+  public static let appGroupIdentifier = "group.io.github.kanatami.zakkoku"
 
-  /// `<app group container>/Library/Application Support/Genmai`, or nil when the process has no access to the
+  /// `<app group container>/Library/Application Support/Zakkoku`, or nil when the process has no access to the
   /// group (unsigned builds, tests).
   public static var profileDirectory: URL? {
     FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)?
-      .appending(path: "Library/Application Support/Genmai", directoryHint: .isDirectory)
+      .appending(path: "Library/Application Support/Zakkoku", directoryHint: .isDirectory)
   }
 
   /// Makes the app group's profile the user profile directory of this process (call once at startup, before

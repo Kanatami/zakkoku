@@ -145,7 +145,7 @@
       do {
         try updated.save(to: settingsURL)
       } catch {
-        NSLog("Genmai: cannot save %@: %@", settingsURL.path, "\(error)")
+        NSLog("Zakkoku: cannot save %@: %@", settingsURL.path, "\(error)")
       }
     }
   }
@@ -155,7 +155,7 @@
   /// CurrentUserHomeDirectory`, which needs no administrator rights and shows no window; an installation for all users
   /// (/Library/Input Methods) opens the package in Installer, which asks for administrator rights itself.
   enum GenmaiPackageInstaller {
-    /// The input method bundle this app belongs to (Genmai.app/Contents/Resources/Genmai.app → Genmai.app).
+    /// The input method bundle this app belongs to (Zakkoku.app/Contents/Resources/Zakkoku.app → Zakkoku.app).
     static var inputMethodBundle: URL {
       Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     }

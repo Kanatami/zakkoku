@@ -79,6 +79,6 @@ import Testing
       #expect(WelcomeStrings.english[key] != nil, "\(key)")
       #expect(WelcomeStrings.japanese[key] != nil, "\(key)")
     }
-    #expect(WelcomeStrings.text(.title, language: .japanese) == "Genmai へようこそ")
+    #expect(WelcomeStrings.text(.title, language: .japanese) == "Zakkoku へようこそ")
   }
 }

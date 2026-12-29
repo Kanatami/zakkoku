@@ -19,7 +19,7 @@ import Testing
   nonisolated static let release = GenmaiAppRelease(
     version: "0.2.0", tag: "v0.2.0", pageURL: URL(validLiteral: "https://example.com/r"), notes: "**new**",
     package: .init(
-      name: "Genmai-0.2.0.pkg", url: URL(validLiteral: "https://example.com/p.pkg"), size: 1000, sha256: nil))
+      name: "Zakkoku-0.2.0.pkg", url: URL(validLiteral: "https://example.com/p.pkg"), size: 1000, sha256: nil))
 
   @Test func checksAndRecordsTheCheck() async {
     let dir = TempDir()
@@ -62,7 +62,7 @@ import Testing
     let model = GenmaiUpdateModel(settingsURL: dir.settings, currentVersion: "0.1.0")
     model.fetcher = { Self.release }
     await model.check()
-    let package = dir.url.appending(path: "Genmai-0.2.0.pkg")
+    let package = dir.url.appending(path: "Zakkoku-0.2.0.pkg")
     model.downloader = { release, progress in
       progress(500, release.package.size)
       return package
@@ -78,10 +78,10 @@ import Testing
     #expect(model.install == .opened)
     #expect(opened.withLock { $0 } == [package])
 
-    model.downloader = { _, _ in throw GenmaiUpdateError.damaged("Genmai-0.2.0.pkg") }
+    model.downloader = { _, _ in throw GenmaiUpdateError.damaged("Zakkoku-0.2.0.pkg") }
     model.installUpdate()
     while case .downloading = model.install { await Task.yield() }
-    #expect(model.install == .failed("Genmai-0.2.0.pkg is damaged (size or checksum mismatch)"))
+    #expect(model.install == .failed("Zakkoku-0.2.0.pkg is damaged (size or checksum mismatch)"))
   }
 
   @Test func cancel() async {
@@ -100,8 +100,8 @@ import Testing
   }
 
   @Test func installLocation() {
-    #expect(GenmaiPackageInstaller.isPerUser(URL.homeDirectory.appending(path: "Library/Input Methods/Genmai.app")))
-    #expect(!GenmaiPackageInstaller.isPerUser(URL(filePath: "/Library/Input Methods/Genmai.app")))
+    #expect(GenmaiPackageInstaller.isPerUser(URL.homeDirectory.appending(path: "Library/Input Methods/Zakkoku.app")))
+    #expect(!GenmaiPackageInstaller.isPerUser(URL(filePath: "/Library/Input Methods/Zakkoku.app")))
   }
 
   @Test func strings() {
@@ -109,7 +109,7 @@ import Testing
       #expect(UpdateStrings.english[key] != nil, "\(key)")
       #expect(UpdateStrings.japanese[key] != nil, "\(key)")
     }
-    #expect(String(format: UpdateStrings.text(.available, language: .japanese), "0.2.0") == "Genmai 0.2.0 が利用可能です。")
+    #expect(String(format: UpdateStrings.text(.available, language: .japanese), "0.2.0") == "Zakkoku 0.2.0 が利用可能です。")
     #expect(UpdateStrings.downloading(received: 0, total: 0, language: .japanese).hasPrefix("ダウンロード中… "))
     #expect(String(UpdateDialogView.notes("**new**").characters) == "new")
   }

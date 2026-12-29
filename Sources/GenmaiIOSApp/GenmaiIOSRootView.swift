@@ -219,7 +219,7 @@
     var body: some View {
       Section {
         LabeledContent(AppStrings.text(.version), value: Version.getProductVersion())
-        if let url = URL(string: "https://github.com/subdiox/genmai-ime") {
+        if let url = URL(string: "https://github.com/Kanatami/zakkoku") {
           Link(AppStrings.text(.sourceCode), destination: url)
         }
         NavigationLink(AppStrings.text(.licenses)) { CreditsView() }

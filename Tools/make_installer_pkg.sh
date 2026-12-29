@@ -1,17 +1,17 @@
 #!/bin/zsh
-# Builds the installer package build/Genmai.pkg (port of mozc/src/mac/build_package.py,
+# Builds the installer package build/Zakkoku.pkg (port of mozc/src/mac/build_package.py,
 # mac/tweak_installer_files.py --productbuild and the installer rules of mac/BUILD.bazel, 3.35.6354).
 #
 # Payload (the C++ layout, with the Swift product name so that the C++ Mozc can stay installed):
-#   /Library/Input Methods/Genmai.app                     <- build/Genmai.app (Tools/make_ime_bundle.sh)
+#   /Library/Input Methods/Zakkoku.app                     <- build/Zakkoku.app (Tools/make_ime_bundle.sh)
 #                                                              (C++: /Library/Input Methods/Mozc.app)
-# The uninstaller is inside Genmai.app (Contents/Resources/UninstallGenmai.app, opened from the settings); unlike
+# The uninstaller is inside Zakkoku.app (Contents/Resources/UninstallZakkoku.app, opened from the settings); unlike
 # the C++ (/Applications/Mozc/UninstallMozc.app) nothing is installed into /Applications.
 # Scripts (Tools/installer/*_template.sh with @@@...@@@ substituted, like build_tools/tweak_macinstaller_script.py;
 # the C++ preinstall removes /Applications/Mozc: n/a):
 #   postinstall  removes a development copy in the console user's ~/Library/Input Methods (same bundle id), kills
-#                the running input method (GenmaiIME, which hosts the converter in-process; the C++ kills
-#                GenmaiConverter) and runs `GenmaiIME --register_input_source` as the console user. No logout is
+#                the running input method (ZakkokuIME, which hosts the converter in-process; the C++ kills
+#                GenmaiConverter) and runs `ZakkokuIME --register_input_source` as the console user. No logout is
 #                required (distribution.xml); the input method restarts with the new bundle when next used.
 # Not ported: /Library/LaunchAgents/org.mozc.inputmethod.Japanese.{Converter,Renderer}.plist. The C++ starts
 # mozc_server and mozc_renderer through launchd; the Swift IME runs both in-process, so there is nothing to
@@ -21,16 +21,16 @@
 # As in build_package.py, the component plist from `pkgbuild --analyze` gets BundleOverwriteAction = "" so an
 # upgrade overwrites the bundle in place and keeps the input source registration (google/mozc#1439). In
 # addition BundleIsRelocatable is set to false: otherwise Installer would "upgrade" any other copy of a bundle
-# with the same identifier it finds (e.g. build/Genmai.app or ~/Library/Input Methods/Genmai.app) instead of
+# with the same identifier it finds (e.g. build/Zakkoku.app or ~/Library/Input Methods/Zakkoku.app) instead of
 # installing to /Library/Input Methods.
 #
 # Installer UI (not in Mozc): productbuild --resources gets Tools/installer/Resources ({en,ja}.lproj welcome /
 # conclusion pages, referenced by distribution.xml) plus background.tiff, the app icon (128 pt, 1x and 2x) made
-# here from Tools/assets/genmai.icns and shown at the bottom left of the Installer window in both appearances.
+# here from Tools/assets/zakkoku.icns and shown at the bottom left of the Installer window in both appearances.
 #
 # Signing and notarization (not in Mozc's script): by default the app bundles are ad-hoc signed by the bundle
 # scripts and the .pkg is unsigned (an ad-hoc signature does not exist for packages). An unsigned package that was
-# not downloaded (no quarantine attribute) installs with `sudo installer -pkg build/Genmai.pkg -target /` or by
+# not downloaded (no quarantine attribute) installs with `sudo installer -pkg build/Zakkoku.pkg -target /` or by
 # opening it; a downloaded one is refused by Gatekeeper. --release makes the distributable package: the bundles are
 # signed with "Developer ID Application" (hardened runtime, secure timestamp; CODESIGN_IDENTITY), the package with
 # "Developer ID Installer" (productsign; PKG_SIGN_IDENTITY), then the package is notarized (notarytool, which also
@@ -40,7 +40,7 @@
 # NOTARY_PROFILE (default "notary"; `xcrun notarytool store-credentials notary`). This script never installs anything.
 #
 # Usage: Tools/make_installer_pkg.sh [--skip-build] [--release]
-#   --skip-build   reuse build/Genmai.app and build/UninstallGenmai.app instead of running the bundle scripts.
+#   --skip-build   reuse build/Zakkoku.app and build/UninstallZakkoku.app instead of running the bundle scripts.
 #   --release      sign with the Developer ID identities and notarize (see above).
 #   CODESIGN_IDENTITY=<identity>  sign the bundles with this identity (default: ad hoc, or "Developer ID
 #                  Application" with --release).
@@ -52,11 +52,11 @@ ROOT=${0:A:h:h}
 INSTALLER_SRC=$ROOT/Tools/installer
 BUILD_DIR=$ROOT/build
 WORK=$BUILD_DIR/pkg
-OUT=$BUILD_DIR/Genmai.pkg
+OUT=$BUILD_DIR/Zakkoku.pkg
 
 # Keep in sync with UninstallerLayout (Sources/GenmaiUninstaller/Uninstaller.swift).
-PRODUCT_NAME=Genmai
-IDENTIFIER=io.github.subdiox.genmai.pkg
+PRODUCT_NAME=Zakkoku
+IDENTIFIER=io.github.kanatami.zakkoku.pkg
 PKG_NAME=$PRODUCT_NAME.pkg  # configured in distribution.xml
 APP_PATH="/Library/Input Methods/$PRODUCT_NAME.app"
 VERSION=$(sed -n 's/.*kProductVersion = "\(.*\)"/\1/p' "$ROOT/Sources/GenmaiBase/VersionDef.swift")
@@ -90,15 +90,15 @@ fi
 if (( ! SKIP_BUILD )); then
   "$ROOT/Tools/make_ime_bundle.sh"
 fi
-IME_BUNDLE=$BUILD_DIR/Genmai.app
+IME_BUNDLE=$BUILD_DIR/Zakkoku.app
 if [[ ! -d $IME_BUNDLE/Contents/Resources/Uninstall$PRODUCT_NAME.app ]]; then
   echo "error: $IME_BUNDLE (with the uninstaller) not found (run without --skip-build)" >&2
   exit 1
 fi
 # Also reject stale multi-architecture bundles passed with --skip-build.
-for binary in "$IME_BUNDLE/Contents/MacOS/GenmaiIME" \
+for binary in "$IME_BUNDLE/Contents/MacOS/ZakkokuIME" \
     "$IME_BUNDLE/Contents/Resources/$PRODUCT_NAME.app/Contents/MacOS/$PRODUCT_NAME" \
-    "$IME_BUNDLE/Contents/Resources/Uninstall$PRODUCT_NAME.app/Contents/MacOS/GenmaiUninstaller"; do
+    "$IME_BUNDLE/Contents/Resources/Uninstall$PRODUCT_NAME.app/Contents/MacOS/ZakkokuUninstaller"; do
   if [[ $(lipo -archs "$binary") != arm64 ]]; then
     echo "error: expected an arm64-only executable at $binary" >&2
     exit 1
@@ -117,7 +117,7 @@ if (( RELEASE )); then
   done
 fi
 IME_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$IME_BUNDLE/Contents/Info.plist")
-if [[ $IME_ID != io.github.subdiox.genmai.inputmethod.Japanese ]]; then
+if [[ $IME_ID != io.github.kanatami.zakkoku.inputmethod.Japanese ]]; then
   echo "error: unexpected bundle identifier $IME_ID in $IME_BUNDLE" >&2
   exit 1
 fi
@@ -126,7 +126,7 @@ echo "==> staging $WORK"
 rm -rf "$WORK" "$OUT"
 mkdir -p "$WORK/root/Library/Input Methods" "$WORK/scripts"
 ditto "$IME_BUNDLE" "$WORK/root$APP_PATH"
-# The bundles keep their signatures (renaming Genmai.app does not invalidate them).
+# The bundles keep their signatures (renaming Zakkoku.app does not invalidate them).
 codesign --verify --strict --deep "$WORK/root$APP_PATH"
 
 substitute() {
@@ -137,7 +137,7 @@ substitute() {
       "$1"
 }
 # hostArchitectures: match the verified input method binary.
-HOST_ARCHITECTURES=$(lipo -archs "$IME_BUNDLE/Contents/MacOS/GenmaiIME" | tr ' ' ',')
+HOST_ARCHITECTURES=$(lipo -archs "$IME_BUNDLE/Contents/MacOS/ZakkokuIME" | tr ' ' ',')
 substitute "$INSTALLER_SRC/postflight_template.sh" >| "$WORK/scripts/postinstall"
 chmod 755 "$WORK/scripts/postinstall"
 substitute "$INSTALLER_SRC/distribution.xml" >| "$WORK/distribution.xml"
@@ -170,9 +170,9 @@ done
 
 echo "==> installer resources"
 RESOURCES=$WORK/resources
-ICONSET=$WORK/genmai.iconset
+ICONSET=$WORK/zakkoku.iconset
 ditto "$INSTALLER_SRC/Resources" "$RESOURCES"
-iconutil --convert iconset --output "$ICONSET" "$ROOT/Tools/assets/genmai.icns"
+iconutil --convert iconset --output "$ICONSET" "$ROOT/Tools/assets/zakkoku.icns"
 tiffutil -cathidpicheck "$ICONSET/icon_128x128.png" "$ICONSET/icon_128x128@2x.png" \
   -out "$RESOURCES/background.tiff" >/dev/null 2>&1
 for page in "$RESOURCES"/*.lproj/*.html; do

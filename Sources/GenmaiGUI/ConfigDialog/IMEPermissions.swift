@@ -8,14 +8,14 @@
 
     static func inspect(_ url: URL) -> Self {
       var code: SecStaticCode?
-      guard Bundle(url: url)?.executableURL?.lastPathComponent == "GenmaiIME",
+      guard Bundle(url: url)?.executableURL?.lastPathComponent == "ZakkokuIME",
         SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code
       else { return .unavailable }
       guard SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess else { return .invalidSignature }
       var info: CFDictionary?
       guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
         let values = info as? [String: Any],
-        values[kSecCodeInfoIdentifier as String] as? String == "io.github.subdiox.genmai.inputmethod.Japanese"
+        values[kSecCodeInfoIdentifier as String] as? String == "io.github.kanatami.zakkoku.inputmethod.Japanese"
       else { return .unavailable }
       let key = kSecCodeInfoEntitlementsDict as String
       guard values[key] != nil else { return .unsandboxed }

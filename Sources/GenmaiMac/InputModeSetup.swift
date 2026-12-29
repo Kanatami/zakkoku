@@ -77,7 +77,7 @@ public enum InputModeSetup {
         return Unmanaged<CFString>.fromOpaque(mode).takeUnretainedValue() as String
       })
     let missing = expected.filter { !enabled.contains($0) }
-    print("Genmai enabled modes: \(expected.count - missing.count)/\(expected.count), missing: \(missing)")
+    print("Zakkoku enabled modes: \(expected.count - missing.count)/\(expected.count), missing: \(missing)")
     return missing.isEmpty
   }
 
@@ -117,7 +117,7 @@ public enum InputModeSetup {
     for mode in pending {
       guard let source = available[mode] else { continue }
       let status = TISEnableInputSource(source)
-      if status != noErr { print("Genmai could not enable \(mode): \(status)") }
+      if status != noErr { print("Zakkoku could not enable \(mode): \(status)") }
     }
     guard defaults.allSatisfy({ available[$0] != nil }) else { return }
     if !pending.isEmpty && !persistIfNeeded(id: id, modes: defaults) {

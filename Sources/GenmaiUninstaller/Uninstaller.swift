@@ -16,15 +16,15 @@
 //   injectable (`PrivilegedCommandRunner`) so tests run the generated command unprivileged against a temporary
 //   directory.
 // - Paths (kRemovePaths): adapted to this port's install layout (Tools/make_installer_pkg.sh) and bundle id
-//   io.github.subdiox.genmai.inputmethod.Japanese, which was chosen so that the Swift port and the C++ Mozc
+//   io.github.kanatami.zakkoku.inputmethod.Japanese, which was chosen so that the Swift port and the C++ Mozc
 //   (/Library/Input Methods/Mozc.app, /Applications/Mozc) can be installed side by side:
-//     /Library/Input Methods/Genmai.app   (C++: /Library/Input Methods/Mozc.app; all users)
+//     /Library/Input Methods/Zakkoku.app   (C++: /Library/Input Methods/Mozc.app; all users)
 //     (C++: /Applications/Mozc with the uninstaller: n/a, the uninstaller lives inside the input method bundle)
-//     ~/Library/Input Methods/Genmai.app  (this user only, or a development copy from Tools/make_ime_bundle.sh)
+//     ~/Library/Input Methods/Zakkoku.app  (this user only, or a development copy from Tools/make_ime_bundle.sh)
 //   each only if it is there, and the bundles only if their CFBundleIdentifier is this port's, so the C++ Mozc
 //   is never removed. The LaunchAgents plists of the converter / renderer are n/a: the Swift IME runs both
 //   in-process and installs no LaunchAgents. Like the C++, the user's profile (~/Library/Application Support/
-//   Genmai) is kept.
+//   Zakkoku) is kept.
 // - MacUtil::RemovePrelauncherLoginItem is n/a (the in-process design has no prelauncher login item).
 // - RunReboot: the C++ runs /sbin/reboot as root (with a TODO to "use OS-specific API instead"). Logging out is
 //   enough to finish (the input method runs in the user's session), so the port asks loginwindow for the log-out
@@ -41,9 +41,9 @@ import Security
 /// uninstaller at a temporary directory; the app uses `.installed`.
 struct UninstallerLayout: Sendable, Equatable {
   /// CFBundleIdentifier of the Swift IME bundle (Tools/make_ime_bundle.sh).
-  static let kBundleIdentifier = "io.github.subdiox.genmai.inputmethod.Japanese"
+  static let kBundleIdentifier = "io.github.kanatami.zakkoku.inputmethod.Japanese"
   /// PRODUCT_NAME of the Swift bundle: the IME is installed as <product>.app (the C++ uses "Mozc").
-  static let kProductName = "Genmai"
+  static let kProductName = "Zakkoku"
 
   var systemRoot: URL
   var homeDirectory: URL
@@ -54,7 +54,7 @@ struct UninstallerLayout: Sendable, Equatable {
       homeDirectory: FileManager.default.homeDirectoryForCurrentUser)
   }
 
-  /// /Library/Input Methods/Genmai.app (installed by the .pkg).
+  /// /Library/Input Methods/Zakkoku.app (installed by the .pkg).
   var inputMethodBundle: URL {
     systemRoot.appending(path: "Library/Input Methods/\(Self.kProductName).app", directoryHint: .isDirectory)
   }
@@ -185,9 +185,9 @@ struct UserDataItem: Sendable, Equatable, Hashable {
 /// One path the uninstaller removes, with what it is (shown in the confirmation).
 struct RemoveItem: Sendable, Equatable, Hashable {
   enum Kind: Sendable, Equatable, Hashable {
-    /// /Library/Input Methods/Genmai.app.
+    /// /Library/Input Methods/Zakkoku.app.
     case inputMethod
-    /// ~/Library/Input Methods/Genmai.app.
+    /// ~/Library/Input Methods/Zakkoku.app.
     case userInputMethod
   }
 

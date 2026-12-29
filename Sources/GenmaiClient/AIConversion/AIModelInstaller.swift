@@ -264,7 +264,7 @@ public enum AIModelInstaller {
   /// Downloaded files are kept here until the installation succeeded (an interrupted installation reuses the
   /// files that were complete).
   public static var cacheDirectory: URL {
-    URL.cachesDirectory.appending(path: "Genmai/download", directoryHint: .isDirectory)
+    URL.cachesDirectory.appending(path: "Zakkoku/download", directoryHint: .isDirectory)
   }
 
   /// Downloads `release` and installs it into `directory`. Only the model's own files in `directory` are replaced

@@ -33,7 +33,7 @@ enum AppStrings {
     .sourceCode: "Source code",
     .licenses: "Licenses",
     .aiFullAccess:
-      "AI conversion needs Full Access for the keyboard (Settings › General › Keyboard › Keyboards › Genmai): without it the keyboard cannot read the model downloaded here. Genmai sends nothing anywhere.",
+      "AI conversion needs Full Access for the keyboard (Settings › General › Keyboard › Keyboards › Zakkoku): without it the keyboard cannot read the model downloaded here. Zakkoku sends nothing anywhere.",
     .done: "Done",
     .cancel: "Cancel",
     .newWord: "New Word",
@@ -74,7 +74,7 @@ enum AppStrings {
     .sourceCode: "ソースコード",
     .licenses: "ライセンス",
     .aiFullAccess:
-      "AI 変換を使うには、キーボードの「フルアクセスを許可」をオンにしてください（設定 › 一般 › キーボード › キーボード › Genmai）。オフのままではキーボードがここでダウンロードしたモデルを読み込めません。入力した文字がどこかへ送られることはありません。",
+      "AI 変換を使うには、キーボードの「フルアクセスを許可」をオンにしてください（設定 › 一般 › キーボード › キーボード › Zakkoku）。オフのままではキーボードがここでダウンロードしたモデルを読み込めません。入力した文字がどこかへ送られることはありません。",
     .done: "完了",
     .cancel: "キャンセル",
     .newWord: "単語を追加",

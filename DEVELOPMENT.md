@@ -1,17 +1,20 @@
-# Developing Genmai
+# Developing Zakkoku
+
+Zakkoku is made from [Genmai](https://github.com/subdiox/genmai-ime). The modules, tools and data files keep Genmai's
+names (`GenmaiClient`, `genmai-cli`, `genmai.data`); the application is `Zakkoku.app`.
 
 Use Xcode 26 or later with Swift 6.2. Both platforms use the Mozc submodule for resources and credits.
 
 ```sh
-git clone https://github.com/subdiox/genmai-ime.git
-cd genmai-ime
+git clone https://github.com/Kanatami/zakkoku.git
+cd zakkoku
 git submodule update --init --depth 1
 ```
 
 ## macOS
 
-Run `Tools/make_ime_bundle.sh` to download the pinned dictionary, build `build/Genmai.app` and run its
-conversion self-test. Run `Tools/make_installer_pkg.sh` for a local `build/Genmai.pkg`. The local package
+Run `Tools/make_ime_bundle.sh` to download the pinned dictionary, build `build/Zakkoku.app` and run its
+conversion self-test. Run `Tools/make_installer_pkg.sh` for a local `build/Zakkoku.pkg`. The local package
 is unsigned by default. The macOS package targets arm64 only. See the [installation instructions](README.md#インストール).
 
 ## iOS
@@ -83,12 +86,13 @@ version in [project.yml](iOS/project.yml). Commit and push, then publish a GitHu
 `vX.Y.Z` at that commit. Alternatively, use `Tools/make_release.sh --publish --notes <file>`.
 Publishing triggers the [release workflow](.github/workflows/release.yml), which calls the
 [CI job](.github/workflows/ci.yml). Once all checks pass, the same runner signs, notarizes and
-attaches `Genmai.pkg`. Pushes, pull requests and manual CI runs only run checks. Check the asset before announcing availability. Compatible model tags are
+attaches `Zakkoku.pkg`. Pushes, pull requests and manual CI runs only run checks. Check the asset before announcing availability. Compatible model tags are
 published separately on Hugging Face.
 
 ## Third-party notices
 
-- genmai-ime is released under the BSD 3-Clause License (`LICENSE`). The conversion engine, data generators and
+- Zakkoku is released under the BSD 3-Clause License (`LICENSE`), like [Genmai](https://github.com/subdiox/genmai-ime)
+  (Copyright subdiox), which it is made from. The conversion engine, data generators and
   parts of the UI are ported from [Mozc](https://github.com/google/mozc), Copyright Google Inc., BSD 3-Clause.
 - The dictionary data built into `genmai.data` contains data derived from IPAdic (NAIST; see `LICENSE`), the
   [Japanese usage dictionary](https://github.com/hiroyuki-komatsu/japanese-usage-dictionary) (BSD 2-Clause)
@@ -102,3 +106,8 @@ published separately on Hugging Face.
   CC BY-SA 4.0. Its base model is [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)
   by Miwa-Keita (Apache 2.0). See the model card for training history and attribution.
 - [SwiftProtobuf](https://github.com/apple/swift-protobuf) is licensed under Apache 2.0.
+- The English words of the mixed input (`Data/mixed/english_words.tsv`) are taken from
+  [wordfreq](https://github.com/rspeer/wordfreq) (its data: CC BY-SA 4.0) through
+  [tugime](https://github.com/miyaoka/tugime) (MIT), and from the formula and cask names of
+  [Homebrew](https://github.com/Homebrew/homebrew-core) (BSD 2-Clause). The file is distributed under CC BY-SA 4.0
+  (`Data/mixed/NOTICE.md`). The way Japanese and English are told apart follows tugime.

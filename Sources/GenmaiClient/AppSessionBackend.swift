@@ -16,7 +16,7 @@ import GenmaiProtocol
 
 /// Posted by the Genmai app process after it changed shared data (config, user dictionary).
 /// The `object` is the command name ("reload", "clear_user_history", "clear_user_prediction").
-public let kReloadNotificationName = Notification.Name("io.github.subdiox.genmai.inputmethod.Japanese.Reload")
+public let kReloadNotificationName = Notification.Name("io.github.kanatami.zakkoku.inputmethod.Japanese.Reload")
 
 @MainActor
 public final class AppSessionBackend: SessionBackend {

@@ -15,8 +15,8 @@ import Testing
   }
 
   @Test func replacesProductName() {
-    #expect(tr("ConfigDialog", "[ProductName] Settings", language: .english) == "Genmai Settings")
-    #expect(tr("ConfigDialog", "[ProductName] Settings", language: .japanese) == "Genmai プロパティ")
+    #expect(tr("ConfigDialog", "[ProductName] Settings", language: .english) == "Zakkoku Settings")
+    #expect(tr("ConfigDialog", "[ProductName] Settings", language: .japanese) == "Zakkoku プロパティ")
   }
 
   @Test func stripsMnemonics() {
@@ -30,14 +30,14 @@ import Testing
 @Suite struct AboutAndErrorDialogTests {
   @Test func aboutContent() {
     let content = AboutDialogContent(language: .english, creditsPath: "/tmp/credits_en.html")
-    #expect(content.windowTitle == "About Genmai")
-    #expect(content.productName == "Genmai")
+    #expect(content.windowTitle == "About Zakkoku")
+    #expect(content.productName == "Zakkoku")
     #expect(content.version == "Version " + Version.getProductVersion())
-    #expect(content.copyright == "Copyright © 2026 subdiox")
+    #expect(content.copyright == "Copyright © 2026 Kanatami. Based on Genmai, © 2026 subdiox.")
     #expect(content.creditsURL == URL(filePath: "/tmp/credits_en.html"))
 
     let ja = AboutDialogContent(language: .japanese, creditsPath: "/tmp/credits_en.html")
-    #expect(ja.windowTitle == "Genmai について")
+    #expect(ja.windowTitle == "Zakkoku について")
     #expect(ja.version == "バージョン " + Version.getProductVersion())
   }
 
@@ -52,6 +52,6 @@ import Testing
     #expect(
       ErrorMessageDialog.message(forErrorType: "server_fatal", language: .japanese)
         == "変換エンジンを起動できません。Mac を再起動してください。")
-    #expect(ErrorMessageDialog.title(language: .japanese) == "Genmai エラー")
+    #expect(ErrorMessageDialog.title(language: .japanese) == "Zakkoku エラー")
   }
 }

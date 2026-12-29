@@ -10,9 +10,9 @@ import Foundation
 
 public enum MacUtil {
   // kProductPrefix for the OSS (MOZC_BUILD) branding.
-  static let kProductPrefix = "Genmai"
+  static let kProductPrefix = "Zakkoku"
   static let kServerDirectory = "/Library/Input Methods/\(kProductPrefix).app/Contents/Resources"
-  static let kProjectPrefix = "io.github.subdiox.genmai.inputmethod.Japanese."
+  static let kProjectPrefix = "io.github.kanatami.zakkoku.inputmethod.Japanese."
 
   private static func searchPathForDirectoriesInDomains(
     _ directory: FileManager.SearchPathDirectory
@@ -36,7 +36,7 @@ public enum MacUtil {
     searchPathForDirectoriesInDomains(.cachesDirectory)
   }
 
-  /// ~/Library/Logs/Genmai
+  /// ~/Library/Logs/Zakkoku
   public static func getLoggingDirectory() -> String {
     let paths = NSSearchPathForDirectoriesInDomains(.libraryDirectory, .userDomainMask, true)
     guard let first = paths.first else { return "" }

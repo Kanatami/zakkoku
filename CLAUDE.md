@@ -1,4 +1,14 @@
-# CLAUDE.md — genmai-ime
+# CLAUDE.md — Zakkoku (made from genmai-ime)
+
+Zakkoku is made from Genmai (https://github.com/subdiox/genmai-ime): the live conversion, the typo correction, the
+mixed Japanese / English input and the other parts marked "not in Genmai" or described in `AGENTS.md` are added.
+What the user sees and what identifies the installation is "Zakkoku": the product name (`GenmaiConst.kProductPrefix`),
+`Zakkoku.app` with the executable `ZakkokuIME`, the bundle id `io.github.kanatami.zakkoku.inputmethod.Japanese`, the
+profile `~/Library/Application Support/Zakkoku`, the caches, the IMK connection name (`Zakkoku_1_Connection`, also in
+`Tools/GenmaiIME.entitlements`), the update check (`Kanatami/zakkoku`) and the icons (雑). The names inside the code
+are Genmai's and stay so that its changes can be merged: modules and types (`GenmaiClient`, …), SwiftPM products
+(`GenmaiIME`, `genmai-cli`), `genmai.data`, the `GENMAI_*` environment variables, the model (`genmai-90M`). Below,
+"Genmai" and "genmai" mean this code.
 
 genmai is a Japanese input method for macOS and iOS: a conversion engine ported to Swift from Mozc
 (https://github.com/google/mozc, 3.35.6354) plus optional on-device AI conversion with the genmai language model
@@ -67,7 +77,7 @@ Layers: GenmaiProtocol / GenmaiBase / GenmaiStorage → GenmaiCore → GenmaiSes
 | GenmaiIOSKeyboard, GenmaiIOSApp | — | iOS-only UI of the keyboard extension and the app; `iOS/` holds the XcodeGen project |
 | GenmaiClient/AIConversion, GenmaiAIClient | — | the IME's AI conversion hook and its genmai augmenter |
 
-Naming: every module, type and user-visible string is "Genmai". Upstream names remain where they identify upstream
+Naming: every module and type is "Genmai" (the user-visible name is "Zakkoku", see the top). Upstream names remain where they identify upstream
 things: `Vendor/mozc` paths, Bazel targets and output names, the data set magic number, and `// Port of
 mozc/src/...` provenance comments.
 
@@ -127,14 +137,14 @@ for each chunk, including draft verification. The exact pass applies the self-LM
   small files). **Nothing about a release is hard-coded**: publishing a new tag is enough, unless it needs decoder
   changes (then give it another prompt format / model type, or another archive name for a Core ML format older IMEs
   cannot run, so they skip it). `AIModelInstaller.install(release)` downloads the files (kept in
-  `~/Library/Caches/Genmai/download/<repo>@<tag>` until the install succeeds), verifies the checksums and the config,
+  `~/Library/Caches/Zakkoku/download/<repo>@<tag>` until the install succeeds), verifies the checksums and the config,
   extracts the archive (`ZipArchive`: central directory + stored / deflated entries inflated with the Compression
   framework; Foundation has no zip API and iOS cannot run `ditto`), checks the format in `genmai_coreml.json`, compiles each package (`MLModel.compileModel`),
   replaces config.json / tokenizer.json / `genmai*.mlmodelc` / `genmai_coreml.json` / `genmai_model.json` (installed
   repository and release) one at a time (other files are left alone) and then loads the installed functions once on
   the Neural Engine (phase `preparing`): the first ANE load compiles the model (~20 s for genmai-310M) and the system
   caches that **per path** (another process loads it in 0.3 s; a copied or moved model compiles again), so it must
-  happen at the final path. The default directory is `~/Library/Application Support/Genmai/models/genmai-90M`.
+  happen at the final path. The default directory is `~/Library/Application Support/Zakkoku/models/genmai-90M`.
   Install via the AI tab, welcome window or `genmai-cli install [--tag vX.Y.Z]`. Tests respect `GENMAI_MODEL_DIR`.
 - **New model release:** convert the fp32 checkpoint with `Tools/coreml/genmai_coreml.py` (below; it writes
   `model-coreml.zip`), check it (`genmai-cli eval --model <out dir>`, `GENMAI_MODEL_DIR=<out dir> swift test --filter
@@ -344,11 +354,11 @@ unchanged; the hook only forwards). GenmaiCore and GenmaiSession contain no AI c
   was. Without romaji before the cursor the command is Mozc's (undo of the last commit; a selection with other
   text is converted back). It needs an application that tells the text before the cursor
   (`attributedSubstring(from:)`); elsewhere select the romaji first.
-- **Switching the input source on macOS 27 (`Tools/input-source/`, local use):** `use-genmai.sh` makes ABC and
-  Genmai's hiragana mode the enabled input sources, `use-google.sh` ABC and Google Japanese Input's. macOS 27
+- **Switching the input source on macOS 27 (`Tools/input-source/`, local use):** `use-zakkoku.sh` makes ABC and
+  Zakkoku's hiragana mode the enabled input sources, `use-google.sh` ABC and Google Japanese Input's. macOS 27
   accepts the activation of a third-party input mode neither from System Settings nor from the API: the scripts
   write `AppleEnabledThirdPartyInputSources` and make the system read it again by enabling and disabling the US
-  layout (`tisreg.swift`, built on first use). `tisreg register <Genmai.app>` registers a newly installed app.
+  layout (`tisreg.swift`, built on first use). `tisreg register <Zakkoku.app>` registers a newly installed app.
 - **Taking over what another input method learned (`UserHistoryImport`, not in Mozc):** `genmai-cli
   import-history [--mozc-profile DIR]... [--tsv FILE]... [--profile DIR] [--dry-run]` adds entries to the user
   history (`.history.db`, the prediction shown while typing) that it does not have; its own entries stay as they
@@ -578,8 +588,8 @@ the app executables and the uninstaller are not built for iOS. **Every change mu
   are measured from iPhone 16 Pro recordings (`KeyboardMetrics`, `FlickPopupOverlay`, `CandidateButton`) and checked
   by diffing preview screenshots against the recording's frames (same 402 pt width): keys, popup and guide
   outlines and kana labels within 1 px.
-- **Processes:** the app (`io.github.subdiox.genmai.ios`) and the keyboard extension (`….keyboard`) share the user
-  profile in the app group `group.io.github.subdiox.genmai` (`SharedContainer.useSharedProfile()` at startup).
+- **Processes:** the app (`io.github.kanatami.zakkoku.ios`) and the keyboard extension (`….keyboard`) share the user
+  profile in the app group `group.io.github.kanatami.zakkoku` (`SharedContainer.useSharedProfile()` at startup).
   There is no DistributedNotificationCenter: `AppSessionBackend` queues reload requests in
   `<profile>/tool_commands` (`ToolCommandQueue`), which the keyboard runs when it appears; keyboard settings are
   `<profile>/keyboard.json` (`KeyboardSettings`). The keyboard requests Full Access (RequestsOpenAccess): Apple
@@ -602,7 +612,7 @@ the app executables and the uninstaller are not built for iOS. **Every change mu
   Device signing: `DEVELOPMENT_TEAM` in `iOS/Local.xcconfig` (git-ignored).
 - **Simulator testing:** this Xcode has no Simulator.app; a headless simulator counts as having a hardware keyboard,
   so no software keyboard (not even Apple's) appears. Enable the keyboard with
-  `simctl spawn <udid> defaults write -g AppleKeyboards -array io.github.subdiox.genmai.ios.keyboard …`. To see and
+  `simctl spawn <udid> defaults write -g AppleKeyboards -array io.github.kanatami.zakkoku.ios.keyboard …`. To see and
   drive the keyboard, launch a debug build with `-keyboardPreview` (`KeyboardPreview`: `KeyboardView` over a text
   area, with the AI hook) and tap with `sim-use`.
   `-textField` opens a screen with only a focused text field, to compare keyboards on a device. On a physical
@@ -628,12 +638,12 @@ table; use "…" and "ユーザー".
 
 ## App updates and releases (not in Mozc)
 
-- The Genmai app (product GenmaiApp) is bundled as `Genmai.app/Contents/Resources/Genmai.app` with executable
-  `Genmai` (`GenmaiConst.kGenmaiApp`), so the Dock, the app switcher and Activity Monitor show "Genmai". The user
-  facing copyright is "Copyright © 2026 subdiox"; Mozc's license notices stay in `credits_en.html` (linked from the
+- The Genmai app (product GenmaiApp) is bundled as `Zakkoku.app/Contents/Resources/Zakkoku.app` with executable
+  `Zakkoku` (`GenmaiConst.kGenmaiApp`), so the Dock, the app switcher and Activity Monitor show "Zakkoku". The user
+  facing copyright is "Copyright © 2026 Kanatami. Based on Genmai, © 2026 subdiox."; Mozc's license notices stay in `credits_en.html` (linked from the
   About dialog; required by Mozc's BSD license). Google-only features (usage statistics upload, uninstall survey)
   were removed.
-- Icons (Tools/make_icon.swift → Tools/assets): the input method's 玄 icon, the app's with a gear badge, the
+- Icons (Tools/make_icon.swift → Tools/assets): the input method's 雑 icon (Genmai's is 玄 on brown), the app's with a gear badge, the
   uninstaller's with a trash badge; same glyph (Hiragino Mincho ProN W6), colors and shape. Each bundle gets an
   Icon Composer `Assets.car` (`CFBundleIconName`, macOS 26+: the system draws shape and glass) and an `.icns` on
   the macOS icon grid (`CFBundleIconFile`, macOS 15).
@@ -646,7 +656,7 @@ table; use "…" and "ユーザー".
   An installation for all users removes a per-user copy (same bundle id). In-app updates install where Genmai is:
   per user with `installer -target CurrentUserHomeDirectory` (no window, no rights), for all users by opening
   Installer (`GenmaiPackageInstaller`).
-- Uninstaller (GenmaiUninstaller, `UninstallGenmai.app`) lives in `Genmai.app/Contents/Resources` (built by
+- Uninstaller (GenmaiUninstaller, `UninstallZakkoku.app`) lives in `Zakkoku.app/Contents/Resources` (built by
   Tools/make_ime_bundle.sh) and is opened from the settings (General › Uninstall Genmai…); nothing is installed into
   /Applications. Items outside the home folder are
   removed as root after the system authorization dialog (Authorization Services, Touch ID) through
@@ -658,14 +668,14 @@ table; use "…" and "ユーザー".
   requests (release build with `-enable-testing`: debug tests took 45 minutes on the runner; code that must hold in
   debug builds only is not checked there) (xcode-27 runner, default Xcode 27; the data sets are built and cached, model tests skip).
   The local Xcode can be newer than the runner's: code that compiles here can still fail there.
-- Releases: GitHub releases of subdiox/genmai-ime, tag vX.Y.Z (= `kProductVersion`; the first public release is
-  1.0.0, earlier releases were removed), asset `Genmai.pkg` (the update check takes any `.pkg`), so
-  `releases/latest/download/Genmai.pkg` is always the newest package.
+- Releases: GitHub releases of Kanatami/zakkoku (none yet; Genmai's are in subdiox/genmai-ime), tag vX.Y.Z
+  (= `kProductVersion`), asset `Zakkoku.pkg` (the update check takes any `.pkg`), so
+  `releases/latest/download/Zakkoku.pkg` is always the newest package.
   Bump `kProductVersion`, commit, push, then publish the release `vX.Y.Z` (github.com, or
   `Tools/make_release.sh --publish`, which tags and creates it); the GitHub Actions workflow
   `.github/workflows/release.yml` (on `release: published`) calls the single job in `.github/workflows/ci.yml`.
   After CI passes, that same runner signs and notarizes with `Tools/make_installer_pkg.sh --release` and
-  attaches `Genmai.pkg`. Manual CI runs only run checks. Until the package is attached the update check skips the
+  attaches `Zakkoku.pkg`. Manual CI runs only run checks. Until the package is attached the update check skips the
   release. **Signing / notarization** (`--release`): the three bundles are signed with "Developer ID Application"
   (`CODESIGN_IDENTITY`, hardened runtime, timestamp, inside out), the package with "Developer ID Installer"
   (`PKG_SIGN_IDENTITY`, productsign), then `notarytool submit --wait` (API key `ASC_API_KEY_*` in CI, keychain

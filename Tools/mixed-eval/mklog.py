@@ -1,7 +1,7 @@
 # 入力の記録から、実際に打った日本語と英字で問題を作る。中身は表示しない（件数だけ）。
 import json,glob,os,re,sys,importlib.util
 o=sys.argv[1]; spec=importlib.util.spec_from_file_location("mk",o+"/mksets_lib.py"); mk=importlib.util.module_from_spec(spec); spec.loader.exec_module(mk)
-log=os.path.expanduser("~/Library/Application Support/Genmai/typing-log")
+log=os.path.expanduser("~/Library/Application Support/Zakkoku/typing-log")
 commits=[]; starts=[]; composing=False
 for p in sorted(glob.glob(log+"/ime-*.jsonl")):
     for l in open(p,encoding="utf-8"):

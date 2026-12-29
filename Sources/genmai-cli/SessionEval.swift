@@ -291,7 +291,7 @@ func runSessionEval(_ arguments: [String]) async {
 
   let plain = SessionHandlerBackend()
   guard plain.isAvailable else {
-    fail("the Genmai engine is not available: \(String(describing: plain.loadError))")
+    fail("the Zakkoku engine is not available: \(String(describing: plain.loadError))")
   }
   var aiRun: (SessionHandlerBackend, AIConversionHook)?
   if !plainOnly {

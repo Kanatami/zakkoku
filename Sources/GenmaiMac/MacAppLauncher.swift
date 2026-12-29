@@ -13,7 +13,7 @@ import GenmaiClient
 public final class MacAppLauncher: AppLauncher {
   private let toolURL: URL
 
-  /// - Parameter toolURL: the Genmai app. Defaults to Contents/Resources/Genmai.app of the main bundle.
+  /// - Parameter toolURL: the Genmai app. Defaults to Contents/Resources/Zakkoku.app of the main bundle.
   public init(toolURL: URL? = nil) {
     self.toolURL =
       toolURL ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/" + GenmaiConst.kGenmaiApp)
@@ -59,7 +59,7 @@ public final class MacAppLauncher: AppLauncher {
       do {
         _ = try await launch(request, background: false)
       } catch {
-        NSLog("Genmai: failed to launch GenmaiApp (%@): %@", mode, error.localizedDescription)
+        NSLog("Zakkoku: failed to launch GenmaiApp (%@): %@", mode, error.localizedDescription)
       }
     }
     return true

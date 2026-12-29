@@ -1,19 +1,19 @@
-// Draws the genmai app icons and writes them to Tools/assets/:
+// Draws the Zakkoku app icons and writes them to Tools/assets/:
 //
-//   genmai.icon, genmai-settings.icon, genmai-uninstaller.icon   Icon Composer documents (the sources; they open in
+//   zakkoku.icon, zakkoku-settings.icon, zakkoku-uninstaller.iconIcon Composer documents (the sources; they open in
 //                                                                Xcode's Icon Composer)
-//   genmai.car, genmai-settings.car, genmai-uninstaller.car      compiled by actool: copy into the bundle as
+//   zakkoku.car, zakkoku-settings.car, zakkoku-uninstaller.car   compiled by actool: copy into the bundle as
 //                                                                Contents/Resources/Assets.car and set
 //                                                                CFBundleIconName (macOS 26+: Liquid Glass, dark,
 //                                                                tinted and clear appearances)
-//   genmai.icns, genmai-settings.icns, genmai-uninstaller.icns   the same icons drawn flat on the macOS icon grid
+//   zakkoku.icns, zakkoku-settings.icns, zakkoku-uninstaller.icnsthe same icons drawn flat on the macOS icon grid
 //                                                                (CFBundleIconFile; used before macOS 26 and by
 //                                                                tools reading .icns, e.g. make_installer_pkg.sh)
 //   product_logo.png                                             128 px, the main icon
 //
-// genmai.icon is the input method itself: 玄 in Hiragino Mincho ProN W6 on a brown-rice gradient. The settings app
-// (GenmaiTool) adds a gear badge and the uninstaller a trash badge in the lower right; 玄 and the background are the
-// same in all three.
+// zakkoku.icon is the input method itself: 雑 in Hiragino Mincho ProN W6 on an azuki-bean gradient (Genmai, which
+// this is made from, has 玄 on a brown-rice gradient). The settings app adds a gear badge and the uninstaller a trash
+// badge in the lower right; 雑 and the background are the same in all three.
 //
 // Usage: swift Tools/make_icon.swift   (needs Xcode 26 or later for actool's .icon support)
 import AppKit
@@ -21,15 +21,15 @@ import SwiftUI
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let assets = root.appending(path: "assets")
-let work = FileManager.default.temporaryDirectory.appending(path: "genmai-icons")
+let work = FileManager.default.temporaryDirectory.appending(path: "zakkoku-icons")
 try? FileManager.default.removeItem(at: work)
 try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
 try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
 
 // MARK: - Artwork (unit square, origin bottom left; 1 = the icon shape)
 
-let backgroundTop = NSColor(srgbRed: 0.83, green: 0.62, blue: 0.38, alpha: 1)
-let backgroundBottom = NSColor(srgbRed: 0.55, green: 0.36, blue: 0.20, alpha: 1)
+let backgroundTop = NSColor(srgbRed: 0.68, green: 0.36, blue: 0.42, alpha: 1)
+let backgroundBottom = NSColor(srgbRed: 0.40, green: 0.17, blue: 0.26, alpha: 1)
 let glyphColor = NSColor(srgbRed: 1, green: 0.97, blue: 0.9, alpha: 1)
 
 enum Badge: CaseIterable {
@@ -37,9 +37,9 @@ enum Badge: CaseIterable {
 
   var name: String {
     switch self {
-    case .none: "genmai"
-    case .settings: "genmai-settings"
-    case .uninstaller: "genmai-uninstaller"
+    case .none: "zakkoku"
+    case .settings: "zakkoku-settings"
+    case .uninstaller: "zakkoku-uninstaller"
     }
   }
 
@@ -47,9 +47,15 @@ enum Badge: CaseIterable {
   var discColors: (NSColor, NSColor) {
     switch self {
     case .none, .settings:
-      (NSColor(srgbRed: 0.60, green: 0.60, blue: 0.63, alpha: 1), NSColor(srgbRed: 0.34, green: 0.34, blue: 0.37, alpha: 1))
+      (
+        NSColor(srgbRed: 0.60, green: 0.60, blue: 0.63, alpha: 1),
+        NSColor(srgbRed: 0.34, green: 0.34, blue: 0.37, alpha: 1)
+      )
     case .uninstaller:
-      (NSColor(srgbRed: 1.00, green: 0.42, blue: 0.36, alpha: 1), NSColor(srgbRed: 0.84, green: 0.16, blue: 0.13, alpha: 1))
+      (
+        NSColor(srgbRed: 1.00, green: 0.42, blue: 0.36, alpha: 1),
+        NSColor(srgbRed: 0.84, green: 0.16, blue: 0.13, alpha: 1)
+      )
     }
   }
 }
@@ -58,10 +64,11 @@ enum Badge: CaseIterable {
 let badgeCenter = NSPoint(x: 0.75, y: 0.25)
 let badgeRadius: CGFloat = 0.185
 
-/// 玄 exactly as the original icon drew it: 62 % of the shape's height, centered, 2 % above the middle.
+/// 雑 where Genmai's icon has 玄: 62 % of the shape's height, centered, 2 % above the middle.
 func drawGlyph(in rect: NSRect) {
-  let font = NSFont(name: "Hiragino Mincho ProN W6", size: rect.height * 0.62) ?? .boldSystemFont(ofSize: rect.height * 0.62)
-  let text = NSAttributedString(string: "玄", attributes: [.font: font, .foregroundColor: glyphColor])
+  let font =
+    NSFont(name: "Hiragino Mincho ProN W6", size: rect.height * 0.62) ?? .boldSystemFont(ofSize: rect.height * 0.62)
+  let text = NSAttributedString(string: "雑", attributes: [.font: font, .foregroundColor: glyphColor])
   let bounds = text.boundingRect(with: rect.size, options: [.usesLineFragmentOrigin])
   text.draw(at: NSPoint(x: rect.midX - bounds.width / 2, y: rect.midY - bounds.height / 2 + rect.height * 0.02))
 }
@@ -81,7 +88,7 @@ func drawDisc(_ badge: Badge, in rect: NSRect, ring: Bool) {
   let (top, bottom) = badge.discColors
   NSGradient(starting: top, ending: bottom)!.draw(in: disc, angle: -90)
   if ring {
-    // Separates the disc from 玄 and the background when the system does not add its glass edge.
+    // Separates the disc from 雑 and the background when the system does not add its glass edge.
     glyphColor.setStroke()
     disc.lineWidth = rect.width * 0.014
     disc.stroke()
@@ -100,9 +107,12 @@ func symbolPath(_ badge: Badge, in rect: NSRect) -> NSBezierPath {
   case .settings:
     // A gear: 10 teeth with straight flanks, a hub hole.
     let teeth = 10
-    let outer = r * 0.72, root = r * 0.57, hole = r * 0.25
+    let outer = r * 0.72
+    let root = r * 0.57
+    let hole = r * 0.25
     let step = 2 * CGFloat.pi / CGFloat(teeth)
-    let topHalf = step * 0.20, baseHalf = step * 0.29
+    let topHalf = step * 0.20
+    let baseHalf = step * 0.29
     func point(_ radius: CGFloat, _ angle: CGFloat) -> NSPoint {
       NSPoint(x: c.x + radius * cos(angle), y: c.y + radius * sin(angle))
     }
@@ -135,7 +145,9 @@ func symbolPath(_ badge: Badge, in rect: NSRect) -> NSBezierPath {
     handle.windingRule = .evenOdd
     path.append(handle)
     let body = NSBezierPath()
-    let top = c.y + 0.23 * u, bottom = c.y - 0.52 * u, corner = 0.08 * u
+    let top = c.y + 0.23 * u
+    let bottom = c.y - 0.52 * u
+    let corner = 0.08 * u
     body.move(to: NSPoint(x: c.x - 0.40 * u, y: top))
     body.line(to: NSPoint(x: c.x + 0.40 * u, y: top))
     body.line(to: NSPoint(x: c.x + 0.33 * u, y: bottom + corner))
@@ -145,7 +157,8 @@ func symbolPath(_ badge: Badge, in rect: NSRect) -> NSBezierPath {
     body.line(to: NSPoint(x: c.x - 0.33 * u + corner, y: bottom))
     body.curve(
       to: NSPoint(x: c.x - 0.33 * u, y: bottom + corner),
-      controlPoint1: NSPoint(x: c.x - 0.33 * u + corner / 2, y: bottom), controlPoint2: NSPoint(x: c.x - 0.325 * u, y: bottom))
+      controlPoint1: NSPoint(x: c.x - 0.33 * u + corner / 2, y: bottom),
+      controlPoint2: NSPoint(x: c.x - 0.325 * u, y: bottom))
     body.close()
     path.append(body)
     for dx in [-0.17, 0, 0.17] as [CGFloat] {
@@ -181,7 +194,7 @@ func gridShape(_ s: CGFloat) -> (NSRect, NSBezierPath) {
   return (rect, NSBezierPath(cgPath: cgPath))
 }
 
-/// The flat icon for the .icns: background, 玄 and the badge on the icon grid.
+/// The flat icon for the .icns: background, 雑 and the badge on the icon grid.
 func renderFlat(_ badge: Badge, _ size: Int) -> Data {
   bitmap(size) { s in
     let (rect, shape) = gridShape(s)
@@ -226,7 +239,7 @@ func writeIconDocument(_ badge: Badge) throws -> URL {
           }
       """)
   }
-  // 玄 stays flat (no glass, no shadow) so its shape and color are exactly the drawn ones.
+  // 雑 stays flat (no glass, no shadow) so its shape and color are exactly the drawn ones.
   groups.append(
     """
         {
@@ -276,7 +289,8 @@ func run(_ tool: String, _ arguments: [String]) throws {
   p.waitUntilExit()
   guard p.terminationStatus == 0 else {
     FileHandle.standardError.write(output)
-    throw NSError(domain: "make_icon", code: Int(p.terminationStatus), userInfo: [NSLocalizedDescriptionKey: "\(tool) failed"])
+    throw NSError(
+      domain: "make_icon", code: Int(p.terminationStatus), userInfo: [NSLocalizedDescriptionKey: "\(tool) failed"])
   }
 }
 

@@ -24,7 +24,7 @@ func runImportHistory(_ arguments: [String]) async {
           + "                  (~/Library/Application Support/Google/JapaneseInput)\n"
           + "  --tsv: lines of reading<TAB>text[<TAB>seconds since 1970[<TAB>text typed before it]]\n"
           + "         (Tools/export_apple_ime_learning.py)\n"
-          + "  --profile: the Genmai profile (default: the user's); Genmai must not be running\n"
+          + "  --profile: the Zakkoku profile (default: the user's); Zakkoku must not be running\n"
           + "  --dry-run: only report")
     }
   }

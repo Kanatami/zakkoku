@@ -1,7 +1,7 @@
-// GenmaiTypingRecorder: records the keys typed on this Mac, with any input source and in every application, for the
+// ZakkokuTypingRecorder: records the keys typed on this Mac, with any input source and in every application, for the
 // user's own analysis of their typing (the input method only sees the keys typed while it is selected).
 //
-// One JSON object per line in ~/Library/Application Support/Genmai/typing-log/keys-<date>.jsonl, next to the input
+// One JSON object per line in ~/Library/Application Support/Zakkoku/typing-log/keys-<date>.jsonl, next to the input
 // method's own log (`TypingLog`), readable by the user only. Nothing is sent anywhere.
 //   key:   t (Unix time), app, source (the input source), code, text, mods, repeat; for a deleting key while a
 //          keyboard layout (ABC) is selected `removed`, the text it deleted as far as the keys since the last click /
@@ -16,7 +16,7 @@ import AppKit
 import Carbon
 
 let folder = FileManager.default.homeDirectoryForCurrentUser
-  .appending(path: "Library/Application Support/Genmai/typing-log", directoryHint: .isDirectory)
+  .appending(path: "Library/Application Support/Zakkoku/typing-log", directoryHint: .isDirectory)
 
 if CommandLine.arguments.contains("--request") {
   print(CGRequestListenEventAccess() ? "allowed" : "not allowed yet")
@@ -122,7 +122,8 @@ guard CGPreflightListenEventAccess() else {
         }
         if rest.count < typed.count { fields["removed"] = String(typed.dropFirst(rest.count)) }
         typed = rest
-      } else if command || code == kVK_Escape || text.unicodeScalars.contains(where: { $0.value >= 0xF700 && $0.value <= 0xF8FF })
+      } else if command || code == kVK_Escape
+        || text.unicodeScalars.contains(where: { $0.value >= 0xF700 && $0.value <= 0xF8FF })
         || [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Home, kVK_End].contains(code)
       {
         typed = ""  // the cursor moved, or the text changed otherwise (paste, undo)

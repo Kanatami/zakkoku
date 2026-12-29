@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
  Port of mozc/src/mac/installer/distribution.xml (3.35.6354) for the Swift port.
- Differences: the package id / file name (io.github.subdiox.genmai.pkg, Genmai.pkg) so that the C++
+ Differences: the package id / file name (io.github.kanatami.zakkoku.pkg, Zakkoku.pkg) so that the C++
  Mozc package (org.mozc.pkg.JapaneseInput) is not treated as the same product, the title, the minimum OS
  (the Swift package targets macOS 15) and hostArchitectures, which Tools/make_installer_pkg.sh fills with
  the architectures of the built binaries (@@@HOST_ARCHITECTURES@@@), and onConclusion="None": the postinstall
  script registers the default modes in the console user's GUI session and verifies them in a fresh process.
  Not in Mozc: the destination can be all users or the current user's home (domains), localized welcome and conclusion pages (Resources/{en,ja}.lproj/*.html) and the app icon as the
- background in both appearances (background.tiff, made from Tools/assets/genmai.icns by make_installer_pkg.sh).
+ background in both appearances (background.tiff, made from Tools/assets/zakkoku.icns by make_installer_pkg.sh).
 -->
 
 <installer-gui-script minSpecVersion="1">
-    <title>Genmai</title>
+    <title>Zakkoku</title>
     <welcome file="welcome.html" mime-type="text/html"/>
     <conclusion file="conclusion.html" mime-type="text/html"/>
     <background file="background.tiff" mime-type="image/tiff" alignment="bottomleft" scaling="none"/>
@@ -19,19 +19,19 @@
     <allowed-os-versions>
         <os-version min="15.0"/>
     </allowed-os-versions>
-    <pkg-ref id="io.github.subdiox.genmai.pkg"/>
+    <pkg-ref id="io.github.kanatami.zakkoku.pkg"/>
     <!-- "Install for all users of this computer" (default; /Library/Input Methods) or "Install for me only"
          (~/Library/Input Methods, no administrator rights). -->
     <domains enable_localSystem="true" enable_currentUserHome="true" enable_anywhere="false"/>
     <options customize="never" require-scripts="false" hostArchitectures="@@@HOST_ARCHITECTURES@@@"/>
     <choices-outline>
         <line choice="default">
-            <line choice="io.github.subdiox.genmai.pkg"/>
+            <line choice="io.github.kanatami.zakkoku.pkg"/>
         </line>
     </choices-outline>
     <choice id="default"/>
-    <choice id="io.github.subdiox.genmai.pkg" visible="false">
-        <pkg-ref id="io.github.subdiox.genmai.pkg"/>
+    <choice id="io.github.kanatami.zakkoku.pkg" visible="false">
+        <pkg-ref id="io.github.kanatami.zakkoku.pkg"/>
     </choice>
-    <pkg-ref id="io.github.subdiox.genmai.pkg" version="0" onConclusion="None">Genmai.pkg</pkg-ref>
+    <pkg-ref id="io.github.kanatami.zakkoku.pkg" version="0" onConclusion="None">Zakkoku.pkg</pkg-ref>
 </installer-gui-script>

@@ -1,6 +1,6 @@
 # AGENTS.md — AI 向けの引き継ぎ
 
-macOS の日本語入力 Genmai 1.3.0 に、ライブ変換などを足した個人用の改良版です。
+macOS の日本語入力 Zakkoku です。Genmai 1.3.0 をもとに、ライブ変換や英語の自動判別などを足しています。
 
 | 知りたいこと | 読むもの |
 |:---|:---|
@@ -11,14 +11,14 @@ macOS の日本語入力 Genmai 1.3.0 に、ライブ変換などを足した個
 
 ## 守ること
 
-- `live-conversion` が改良版、`main` が元の Genmai です。`upstream`（元の作者のリポジトリ）へは push しません。
+- `live-conversion` が Zakkoku、`main` が元の Genmai です。`upstream`（元の作者のリポジトリ）へは push しません。
 - 履歴、単語、入力の記録の中身を、リポジトリ、テスト、コミットのメッセージに入れません。報告には件数だけを書きます。
-- Genmai を止めると、利用者の文字入力が数秒止まります。止める前に了承を取り、キー入力が 10 秒以上ない時に行います。
-- 更新の知らせから元の Genmai を入れると、改良版が上書きされます。新しい版は `upstream/main` を合流して作り直します。
+- Zakkoku を止めると、利用者の文字入力が数秒止まります。止める前に了承を取り、キー入力が 10 秒以上ない時に行います。
+- 元の Genmai の新しい版は、`upstream/main` を合流して取り込みます。プログラムの中の名前（`GenmaiClient` などのモジュール、`genmai-cli`、`genmai.data`）は、合流しやすいように変えていません。
 
 ## データの場所
 
-`~/Library/Application Support/Genmai/` にあります。
+`~/Library/Application Support/Zakkoku/` にあります。
 
 | ファイル | 中身 | 別の Mac で読めるか |
 |:---|:---|:---|
@@ -32,7 +32,7 @@ macOS の日本語入力 Genmai 1.3.0 に、ライブ変換などを足した個
 
 ## 履歴と単語の取り込み
 
-Google 日本語入力と macOS 標準の日本語入力が覚えた内容を、Genmai に足します。Genmai にある内容は変えません。
+Google 日本語入力と macOS 標準の日本語入力が覚えた内容を、Zakkoku に足します。Zakkoku にある内容は変えません。
 繰り返しても重複しないので、あとから増えた分だけを足すときも同じ手順です。
 
 | 取り込み元 | 場所 | 入る先 |
@@ -60,14 +60,14 @@ Google 日本語入力と macOS 標準の日本語入力が覚えた内容を、
 
 - 取り込み元の日本語入力を使っていた Mac で、同じユーザーのまま実行します。Google の履歴は、その Mac とユーザーでしか
   復号できません。
-- Genmai を一度起動して、上の「データの場所」のフォルダができていること。
+- Zakkoku を一度起動して、上の「データの場所」のフォルダができていること。
 - Xcode 26 以降があること。
 
 ### 手順
 
 リポジトリの一番上のフォルダで、順に実行します。
 
-1. 道具を作り、macOS の分をテキストに書き出します。この間は Genmai を使えます。
+1. 道具を作り、macOS の分をテキストに書き出します。この間は Zakkoku を使えます。
 
    ```sh
    W="$HOME/genmai-import"; mkdir -p "$W"; chmod 700 "$W"
@@ -88,28 +88,28 @@ Google 日本語入力と macOS 標準の日本語入力が覚えた内容を、
    | 表示 | 意味 |
    |:---|:---|
    | `to add` | 新しく足す件数 |
-   | `already there` | Genmai にあるため、そのまま残す件数 |
+   | `already there` | Zakkoku にあるため、そのまま残す件数 |
    | `not imported` | 重複、空、句読点終わりなどで足さない件数 |
    | `connections to add` | 新しく足す2語のつながりの数 |
 
-3. 利用者の了承を取ってから、Genmai を止め、写しを取り、書き込みます。1つのコマンドとして続けて実行します。
+3. 利用者の了承を取ってから、Zakkoku を止め、写しを取り、書き込みます。1つのコマンドとして続けて実行します。
 
    ```sh
-   W="$HOME/genmai-import"; C=.build/release/genmai-cli; P="$HOME/Library/Application Support/Genmai"
-   pkill -x GenmaiIME; sleep 1
+   W="$HOME/genmai-import"; C=.build/release/genmai-cli; P="$HOME/Library/Application Support/Zakkoku"
+   pkill -x ZakkokuIME; sleep 1
    rsync -a --exclude models --exclude typing-log "$P/" "$W/backup-$(date +%Y%m%d-%H%M%S)/"
    $C import-history --mozc-profile "$HOME/Library/Application Support/Google/JapaneseInput" \
      --tsv "$W/apple-words.tsv"
    $C import-words --dictionary "macOS の単語登録" "$W/macos-words.tsv"
-   pgrep -x GenmaiIME > /dev/null && echo "書き込みの途中で Genmai が起動した"
-   open -g "$HOME/Library/Input Methods/Genmai.app"
+   pgrep -x ZakkokuIME > /dev/null && echo "書き込みの途中で Zakkoku が起動した"
+   open -g "$HOME/Library/Input Methods/Zakkoku.app"
    ```
 
-   「途中で Genmai が起動した」と出たら、この手順をもう一度行います。起動中の Genmai は、次に保存するときに、
+   「途中で Zakkoku が起動した」と出たら、この手順をもう一度行います。起動中の Zakkoku は、次に保存するときに、
    起動時に読んだ古い履歴で上書きします。
 
 4. 手順 2 をもう一度実行します。`to add 0` と `connections to add 0` になれば完了です。
-   `pgrep -x GenmaiIME` で、Genmai が動いていることも確かめます。
+   `pgrep -x ZakkokuIME` で、Zakkoku が動いていることも確かめます。
 
 5. 書き出したテキストを消します。写しは、利用者が問題なく使えると確かめるまで残します。
 
@@ -119,14 +119,14 @@ Google 日本語入力と macOS 標準の日本語入力が覚えた内容を、
 
 ### 取り込み前に戻す
 
-`BK` に、戻したい写しのフォルダを入れます。取り込んだあとに Genmai が覚えた履歴と、登録した単語も取り込み前に戻ります。
+`BK` に、戻したい写しのフォルダを入れます。取り込んだあとに Zakkoku が覚えた履歴と、登録した単語も取り込み前に戻ります。
 
 ```sh
-BK="$HOME/genmai-import/backup-日時"; P="$HOME/Library/Application Support/Genmai"
-pkill -x GenmaiIME; sleep 1
+BK="$HOME/genmai-import/backup-日時"; P="$HOME/Library/Application Support/Zakkoku"
+pkill -x ZakkokuIME; sleep 1
 cp -pf "$BK/.history.db" "$BK/.encrypt_key.db" "$P/"
 if [ -f "$BK/user_dictionary.db" ]; then cp -p "$BK/user_dictionary.db" "$P/"; else rm -f "$P/user_dictionary.db"; fi
-open -g "$HOME/Library/Input Methods/Genmai.app"
+open -g "$HOME/Library/Input Methods/Zakkoku.app"
 ```
 
 ### うまくいかないとき
@@ -135,9 +135,9 @@ open -g "$HOME/Library/Input Methods/Genmai.app"
 |:---|:---|
 | `nothing read from …` | 別の Mac か別のユーザーの履歴。元の Mac で実行する |
 | `cannot copy the history of …` | Google 日本語入力の履歴がない。`--mozc-profile` を外し、macOS の分だけ取り込む |
-| `the user dictionary is open in the dictionary tool` | Genmai の辞書ツールを閉じて、やり直す |
+| `the user dictionary is open in the dictionary tool` | Zakkoku の辞書ツールを閉じて、やり直す |
 | macOS の分が 0 件 | macOS の日本語入力を使っていないか、macOS の更新で保存の形式が変わった。フォルダの中身を確かめる |
-| 登録した単語が変換に出ない | Genmai を起動し直す。登録した単語は起動時に読まれる |
+| 登録した単語が変換に出ない | Zakkoku を起動し直す。登録した単語は起動時に読まれる |
 
 ### 取り込まないもの
 
@@ -156,8 +156,8 @@ open -g "$HOME/Library/Input Methods/Genmai.app"
 
 ### 別の Mac へ移すとき
 
-Genmai と Google の履歴は、別の Mac では復号できません。履歴を書き出す道具もまだありません。
+Zakkoku と Google の履歴は、別の Mac では復号できません。履歴を書き出す道具もまだありません。
 次のものは移せます。
 
 - 手順 1 で書き出した2つのテキスト。新しい Mac で `import-history --tsv` と `import-words` に渡します。
-- `user_dictionary.db`、`ai_choices.json`、`mixed_input.json`、`ai_conversion.json`。Genmai を止めてから、同じ場所へ写します。
+- `user_dictionary.db`、`ai_choices.json`、`mixed_input.json`、`ai_conversion.json`。Zakkoku を止めてから、同じ場所へ写します。

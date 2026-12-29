@@ -30,7 +30,7 @@ public enum GUILanguage: Sendable, Equatable {
 }
 
 /// The product name substituted for "[ProductName]" (gui/base/util.cc: GuiUtil::ReplaceString).
-public let kProductNameInEnglish = "Genmai"
+public let kProductNameInEnglish = "Zakkoku"
 
 /// Translates `source` in the Qt class context `context`, replaces "[ProductName]" and strips the Qt
 /// mnemonic markers ("&File", "ファイル(&F)").

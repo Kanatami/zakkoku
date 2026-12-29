@@ -10,7 +10,7 @@ enum GenmaiTestPaths {
     .deletingLastPathComponent()
   static let modelDirectory: URL = {
     if let e = ProcessInfo.processInfo.environment["GENMAI_MODEL_DIR"] { return URL(filePath: e) }
-    return URL.applicationSupportDirectory.appending(path: "Genmai/models/genmai-90M", directoryHint: .isDirectory)
+    return URL.applicationSupportDirectory.appending(path: "Zakkoku/models/genmai-90M", directoryHint: .isDirectory)
   }()
   static let fixtures = repoRoot.appending(path: "Tests/Fixtures/genmai/tokenizer_fixtures.json")
   static var tokenizerAvailable: Bool {

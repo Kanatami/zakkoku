@@ -28,10 +28,10 @@ func runImportWords(_ arguments: [String]) {
   guard !paths.isEmpty else {
     fail(
       "usage: genmai-cli import-words [--dictionary NAME] [--profile DIR] [--dry-run] <FILE>...\n"
-        + "  FILE: a text export of Google Japanese Input, Mozc, Genmai, ATOK, MS-IME or Kotoeri, or lines of\n"
+        + "  FILE: a text export of Google Japanese Input, Mozc, Genmai, Zakkoku, ATOK, MS-IME or Kotoeri, or lines of\n"
         + "        reading<TAB>text<TAB>part of speech (Tools/export_macos_words.py)\n"
         + "  --dictionary: the user dictionary they are added to, created if there is none (default: \(name))\n"
-        + "  --profile: the Genmai profile (default: the user's); Genmai reads the words when it starts\n"
+        + "  --profile: the Zakkoku profile (default: the user's); Zakkoku reads the words when it starts\n"
         + "  --dry-run: only report")
   }
 

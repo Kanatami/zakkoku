@@ -5,7 +5,7 @@
 import os
 
 public enum GenmaiLog {
-  static let logger = Logger(subsystem: "io.github.subdiox.genmai", category: "GenmaiBase")
+  static let logger = Logger(subsystem: "io.github.kanatami.zakkoku", category: "GenmaiBase")
 
   public static func error(_ message: @autoclosure () -> String) {
     let m = message()

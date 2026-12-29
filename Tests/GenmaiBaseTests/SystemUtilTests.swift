@@ -8,7 +8,7 @@ import Testing
   @Test func getUserProfileDirectory() {
     // The C++ test has no macOS check ("TODO(komatsu): write a test.").
     // Check the macOS default path and the task-local override instead.
-    #expect(SystemUtil.getUserProfileDirectory().hasSuffix("/Library/Application Support/Genmai"))
+    #expect(SystemUtil.getUserProfileDirectory().hasSuffix("/Library/Application Support/Zakkoku"))
     SystemUtil.withUserProfileDirectory("/tmp/mozc_profile_test") {
       #expect(SystemUtil.getUserProfileDirectory() == "/tmp/mozc_profile_test")
     }
@@ -20,7 +20,7 @@ import Testing
 
   // Not in the C++ test.
   @Test func paths() {
-    #expect(SystemUtil.getServerPath() == "/Library/Input Methods/Genmai.app/Contents/Resources/GenmaiConverter.app")
+    #expect(SystemUtil.getServerPath() == "/Library/Input Methods/Zakkoku.app/Contents/Resources/ZakkokuConverter.app")
     #expect(SystemUtil.getOSVersionString().hasPrefix("MacOSX "))
     #expect(!SystemUtil.getUserNameAsString().isEmpty)
   }

@@ -1,7 +1,7 @@
 // Port of mozc/src/gui/tool/mozc_tool_libmain.cc, the *_libmain.cc of each dialog and
 // gui/base/singleton_window_helper (3.35.6354).
 //
-// GenmaiApp (installed as Genmai.app in Genmai.app/Contents/Resources) hosts the SwiftUI dialogs of GenmaiGUI
+// GenmaiApp (installed as Zakkoku.app in Zakkoku.app/Contents/Resources) hosts the SwiftUI dialogs of GenmaiGUI
 // (and the update and welcome windows, not in Mozc). The mode comes from `--mode=<mode>` (or the FLAGS_mode
 // environment variable, like the C++ on macOS), the error type of the error dialog from `--error_type=` /
 // FLAGS_error_type, and the word register defaults from the environment variables set by the IME. Only one window
@@ -19,7 +19,7 @@ import SwiftUI
 
 /// Mirrors kWordRegisterEnvironmentReadingName (base/const.h).
 let kWordRegisterEnvironmentReadingName = "default_reading_entry_of_word_register"
-let kActivateNotificationName = Notification.Name("io.github.subdiox.genmai.inputmethod.Japanese.ActivateApp")
+let kActivateNotificationName = Notification.Name("io.github.kanatami.zakkoku.inputmethod.Japanese.ActivateApp")
 
 struct AppOptions {
   var mode = AppScreen.aboutDialog.rawValue  // ABSL_FLAG(std::string, mode, "about_dialog", ...)
@@ -79,7 +79,7 @@ struct GenmaiApplication: App {
           try await GenmaiUpdateSettings.checkInBackground()
           exit(0)
         } catch {
-          NSLog("Genmai: update check failed: %@", error.localizedDescription)
+          NSLog("Zakkoku: update check failed: %@", error.localizedDescription)
           exit(1)
         }
       }

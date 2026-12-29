@@ -4,7 +4,7 @@
 # Data/genmai_optimized.data (Tools/fetch_dictionary.sh); it is bundled in the app, where the keyboard extension finds it.
 name: Genmai
 options:
-  bundleIdPrefix: io.github.subdiox.genmai
+  bundleIdPrefix: io.github.kanatami.zakkoku
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
@@ -33,7 +33,7 @@ targets:
         buildPhase: resources
       - path: ../build/ios/credits_en.html
         buildPhase: resources
-      - path: ../Tools/assets/genmai.icon
+      - path: ../Tools/assets/zakkoku.icon
         buildPhase: resources
     dependencies:
       - package: genmai-ime
@@ -48,11 +48,11 @@ targets:
       path: App/Genmai.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.io.github.subdiox.genmai
+          - group.io.github.kanatami.zakkoku
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Genmai
+        CFBundleDisplayName: Zakkoku
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.utilities
@@ -70,8 +70,8 @@ targets:
           - UIInterfaceOrientationLandscapeRight
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.subdiox.genmai.ios
-        ASSETCATALOG_COMPILER_APPICON_NAME: genmai
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.kanatami.zakkoku.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: zakkoku
   GenmaiKeyboard:
     type: app-extension
     platform: iOS
@@ -84,11 +84,11 @@ targets:
       path: Keyboard/GenmaiKeyboard.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.io.github.subdiox.genmai
+          - group.io.github.kanatami.zakkoku
     info:
       path: Keyboard/Info.plist
       properties:
-        CFBundleDisplayName: Genmai
+        CFBundleDisplayName: Zakkoku
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -101,7 +101,7 @@ targets:
             RequestsOpenAccess: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.subdiox.genmai.ios.keyboard
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.kanatami.zakkoku.ios.keyboard
         APPLICATION_EXTENSION_API_ONLY: YES
 schemes:
   Genmai:

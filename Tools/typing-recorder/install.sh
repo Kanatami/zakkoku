@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds GenmaiTypingRecorder.app into ~/Applications and starts it at login (launchd).
+# Builds ZakkokuTypingRecorder.app into ~/Applications and starts it at login (launchd).
 # Building again changes the ad hoc signature: macOS then wants the Input Monitoring permission again.
 #   install.sh            build, install, start
 #   install.sh --stop     stop recording (until --start)
@@ -7,8 +7,8 @@
 #   install.sh --remove   stop and remove the application (the logs stay)
 set -eu
 HERE=${0:A:h}
-LABEL=io.github.genmai.typing-recorder
-APP="$HOME/Applications/GenmaiTypingRecorder.app"
+LABEL=io.github.kanatami.zakkoku.typing-recorder
+APP="$HOME/Applications/ZakkokuTypingRecorder.app"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DOMAIN="gui/$(id -u)"
 
@@ -24,14 +24,14 @@ esac
 stop
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "${PLIST:h}"
-swiftc -O -swift-version 6 -o "$APP/Contents/MacOS/GenmaiTypingRecorder" "$HERE/main.swift"
+swiftc -O -swift-version 6 -o "$APP/Contents/MacOS/ZakkokuTypingRecorder" "$HERE/main.swift"
 cat > "$APP/Contents/Info.plist" <<PLIST_END
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key><string>$LABEL</string>
-  <key>CFBundleName</key><string>GenmaiTypingRecorder</string>
-  <key>CFBundleExecutable</key><string>GenmaiTypingRecorder</string>
+  <key>CFBundleName</key><string>ZakkokuTypingRecorder</string>
+  <key>CFBundleExecutable</key><string>ZakkokuTypingRecorder</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSUIElement</key><true/>
@@ -43,7 +43,7 @@ cat > "$PLIST" <<PLIST_END
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key><array><string>$APP/Contents/MacOS/GenmaiTypingRecorder</string></array>
+  <key>ProgramArguments</key><array><string>$APP/Contents/MacOS/ZakkokuTypingRecorder</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>15</integer>

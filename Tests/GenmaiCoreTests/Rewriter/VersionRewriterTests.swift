@@ -54,7 +54,7 @@ import Testing
 
   @Test func rewriteTestVersion() {
     // OSS (non GOOGLE_JAPANESE_INPUT_BUILD) branding.
-    let kVersionPrefixExpected = "Genmai-"
+    let kVersionPrefixExpected = "Zakkoku-"
     let kVersionPrefixUnexpected = "GoogleJapaneseInput-"
 
     let versionRewriter = VersionRewriter(Self.kDummyDataVersion)
