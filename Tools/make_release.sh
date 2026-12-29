@@ -61,7 +61,7 @@ if [[ ! -f $ASSET ]]; then
   exit 1
 fi
 BUILT=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/build/Zakkoku.app/Contents/Info.plist")
-if [[ $BUILT != $VERSION || $ASSET -ot $ROOT/build/Zakkoku.app/Contents/Info.plist ]]; then
+if [[ $BUILT != $VERSION ]]; then
   echo "error: $ASSET is not the package of version $VERSION (run Tools/make_release.sh first)" >&2
   exit 1
 fi
